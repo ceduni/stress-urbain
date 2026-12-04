@@ -1,1 +1,242 @@
-# stress-urbain
+# CivAlert, cartographie du stress urbain
+
+Projet IFT3150, Université de Montréal, automne 2026.
+
+CivAlert permet aux citoyens de signaler les moments de stress qu'ils vivent en ville, par exemple une traverse dangereuse, un trottoir abîmé ou un éclairage en panne. L'application détecte la zone où se trouve le citoyen (école, parc, station de transport...) à partir des données OpenStreetMap, propose les catégories de problèmes adaptées à cette zone, puis pose des questions propres à la zone et à la catégorie choisies.
+
+Les signalements sont pensés pour servir aux urbanistes. Un tableau de bord séparé permettra de voir les points chauds sur une carte et de décider quoi corriger en priorité.
+
+Site de suivi du projet, https://github.com/emnagarna/stress-urbain
+
+## Fonctionnalités
+
+- Création de compte et connexion, avec une session gardée sur le serveur.
+- Signalement en quatre étapes.
+  1. Choisir le lieu, avec la position GPS, une adresse de Montréal ou un point touché sur la carte.
+  2. Confirmer la zone détectée automatiquement.
+  3. Choisir la catégorie du problème.
+  4. Indiquer le niveau de stress, répondre aux questions et ajouter une photo si on le souhaite.
+- Numéro de référence donné à chaque signalement envoyé.
+- Accueil avec les compteurs (envoyés, en cours, résolus) et les derniers signalements.
+- Liste et détail de mes signalements.
+- Carte de tous les signalements, avec des filtres par auteur, période, statut, zone et catégorie.
+
+## Technologies
+
+| Partie | Outils |
+| --- | --- |
+| Application mobile | React Native, Expo SDK 58, expo-router, react-native-maps, lucide-react-native |
+| Serveur | Node.js, Express 5, TypeScript, zod, express-session |
+| Base de données | PostgreSQL, PostGIS |
+| Données ouvertes | OpenStreetMap (zones), portail de données ouvertes de Montréal (adresses) |
+
+La carte utilise Apple Maps sur iPhone et Google Maps sur Android, grâce à react-native-maps.
+
+## Architecture
+
+```text
+Application mobile (Expo)  -->  API Express (port 3001)  -->  PostgreSQL et PostGIS
+                                     |
+                                     +-->  dossier uploads (photos)
+```
+
+L'application ne parle jamais directement à la base. Elle passe toujours par l'API.
+
+## Structure du dépôt
+
+```text
+civalert-final/
+├── server/                     API Express
+│   └── src/
+│       ├── index.ts            point de départ du serveur
+│       ├── routes/             auth, reports, zones, addresses
+│       ├── middleware/         vérifie que l'utilisateur est connecté
+│       ├── database/
+│       │   ├── pool.ts         connexion à PostgreSQL
+│       │   ├── migrations/     scripts SQL qui créent la base, dans l'ordre
+│       │   └── osm/            filtre Lua pour importer OpenStreetMap
+│       ├── scripts/            import des adresses de Montréal
+│       └── types/
+└── mobile/                     application citoyenne
+    └── src/
+        ├── app/                un fichier par écran (expo-router)
+        │   ├── signalement/    les quatre étapes et la confirmation
+        │   └── mes-signalements/
+        ├── components/         boutons, cartes, barre du bas, icônes des catégories
+        ├── services/           appels à l'API et brouillon du signalement
+        ├── hooks/
+        ├── assets/             logo et dessins SVG
+        └── theme.ts            couleurs et polices
+```
+
+Les dossiers `node_modules`, `.expo`, `ios`, `android` et `server/uploads` sont générés automatiquement et ne sont pas versionnés.
+
+## Prérequis
+
+- Node.js 22 ou plus récent
+- PostgreSQL avec l'extension PostGIS
+- osm2pgsql et osmium, pour importer les données OpenStreetMap
+- Pour tester sur téléphone, l'application Expo Go. Pour tester sur Mac, Xcode et son simulateur iPhone.
+
+Sur macOS, avec Homebrew
+
+```bash
+brew install postgresql postgis osm2pgsql osmium-tool
+```
+
+## 1. Base de données
+
+Créer la base et activer PostGIS
+
+```bash
+createdb civalert
+psql -d civalert -c "CREATE EXTENSION IF NOT EXISTS postgis;"
+```
+
+Appliquer les premières migrations
+
+```bash
+psql -d civalert -f server/src/database/migrations/001_create_users.sql
+psql -d civalert -f server/src/database/migrations/002_update_age_groups.sql
+psql -d civalert -f server/src/database/migrations/003_create_reports.sql
+psql -d civalert -f server/src/database/migrations/004_seed_categories.sql
+```
+
+### Données OpenStreetMap
+
+La migration 005 utilise la table `osm_zone_features`. Il faut donc importer OpenStreetMap avant de continuer.
+
+1. Télécharger l'extrait du Québec sur Geofabrik, https://download.geofabrik.de/north-america/canada/quebec.html
+2. Découper la région de Montréal
+
+```bash
+osmium extract -b -74.0,45.40,-73.47,45.71 quebec-latest.osm.pbf -o montreal.osm.pbf
+```
+
+3. Importer avec le filtre Lua du projet, qui garde seulement les lieux utiles
+
+```bash
+osm2pgsql -d civalert -O flex -S server/src/database/osm/civalert.lua montreal.osm.pbf
+```
+
+Les fichiers `.pbf` ne sont pas versionnés, ils sont trop lourds.
+
+Appliquer ensuite les autres migrations, dans l'ordre (il n'y a pas de migration 006)
+
+```bash
+psql -d civalert -f server/src/database/migrations/005_zone_detection.sql
+psql -d civalert -f server/src/database/migrations/007_create_addresses.sql
+psql -d civalert -f server/src/database/migrations/008_optimize_address_search.sql
+psql -d civalert -f server/src/database/migrations/009_distance_only_zone_detection.sql
+psql -d civalert -f server/src/database/migrations/010_report_questions.sql
+psql -d civalert -f server/src/database/migrations/011_report_questions_v2.sql
+```
+
+### Adresses de Montréal
+
+Le script télécharge le jeu de données "Adresse ponctuelle" de la Ville de Montréal avec l'API CKAN du portail de données ouvertes, puis le met dans la table `municipal_addresses`. On le lance une seule fois.
+
+```bash
+cd server
+npm install
+npx tsx src/scripts/importAddresses.ts
+```
+
+## 2. Serveur
+
+Créer le fichier `server/.env` avec ces variables
+
+| Variable | Rôle | Exemple |
+| --- | --- | --- |
+| `PGHOST` | adresse de PostgreSQL | `localhost` |
+| `PGPORT` | port de PostgreSQL | `5432` |
+| `PGDATABASE` | nom de la base | `civalert` |
+| `PGUSER` | utilisateur PostgreSQL | ton nom d'utilisateur |
+| `PGPASSWORD` | mot de passe PostgreSQL | |
+| `PORT` | port de l'API | `3001` |
+| `SESSION_SECRET` | longue chaîne aléatoire qui protège les sessions | |
+| `CLIENT_ORIGIN` | adresse d'un client web autorisé, seulement si on teste la version web | `http://localhost:8081` |
+
+Pour générer un `SESSION_SECRET`
+
+```bash
+openssl rand -hex 32
+```
+
+Lancer l'API
+
+```bash
+cd server
+npm install
+npm run dev
+```
+
+L'API répond sur `http://localhost:3001`. La route `/api/health` vérifie que le serveur et la base fonctionnent.
+
+## 3. Application mobile
+
+```bash
+cd mobile
+npm install
+cp .env.example .env
+```
+
+`EXPO_PUBLIC_API_URL` dans `mobile/.env` doit contenir l'adresse de l'API vue depuis l'appareil qui fait tourner l'app.
+
+### Sur le simulateur iPhone (Mac)
+
+Le simulateur tourne sur le Mac, donc `localhost` fonctionne.
+
+```text
+EXPO_PUBLIC_API_URL=http://localhost:3001
+```
+
+```bash
+npx expo start --clear
+```
+
+Appuyer ensuite sur `i` pour ouvrir le simulateur. Dans le simulateur, on déplace la carte en cliquant et glissant, et on zoome en glissant avec la touche Option enfoncée.
+
+### Sur un téléphone, même réseau que l'ordinateur
+
+Sur un téléphone, `localhost` désigne le téléphone lui-même. Il faut mettre l'adresse IP de l'ordinateur, obtenue avec `ipconfig getifaddr en0`.
+
+```text
+EXPO_PUBLIC_API_URL=http://192.168.x.x:3001
+```
+
+```bash
+npx expo start
+```
+
+Scanner le QR code avec Expo Go.
+
+### Sur un téléphone, avec des tunnels
+
+Certains réseaux, comme eduroam, bloquent les connexions entre appareils. Dans ce cas, créer un tunnel pour l'API dans un autre terminal.
+
+```bash
+cloudflared tunnel --url http://localhost:3001
+```
+
+Mettre l'adresse `https://....trycloudflare.com` affichée dans `mobile/.env`, puis lancer Expo avec son propre tunnel.
+
+```bash
+npx expo login
+npx expo start --tunnel ngrok --clear
+```
+
+L'adresse Cloudflare change à chaque lancement, il faut donc la mettre à jour dans `.env`. Les tunnels servent seulement au développement. Une version hébergée, testable sans tunnel, est en préparation.
+
+## Vérifier le code
+
+```bash
+cd server
+npm run typecheck
+cd ../mobile
+npm run typecheck
+```
+
+## Sécurité
+
+Les fichiers `.env` contiennent le mot de passe de la base et le secret des sessions. Ils ne doivent jamais être ajoutés à git. Les photos envoyées par les utilisateurs (`server/uploads`) et les données importées (`server/data`, fichiers `.pbf`) ne sont pas versionnées non plus.

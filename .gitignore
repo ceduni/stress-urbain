@@ -1,0 +1,32 @@
+# Dépendances
+node_modules/
+
+# Secrets et configuration locale
+.env
+.env.*
+!.env.example
+
+# Fichiers générés
+dist/
+.expo/
+web-build/
+*.tsbuildinfo
+expo-env.d.ts
+
+# Données lourdes ou téléchargées
+server/data/
+*.pbf
+*.osm
+
+# Fichiers de test locaux
+cookies.txt
+
+# Logs
+*.log
+npm-debug.log*
+
+# Système et éditeurs
+.DS_Store
+.vscode/
+.idea/
+server/uploads/
