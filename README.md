@@ -11,11 +11,12 @@ Site de suivi du projet, https://github.com/emnagarna/stress-urbain
 ## Fonctionnalités
 
 - Création de compte et connexion, avec une session gardée sur le serveur.
-- Signalement en quatre étapes.
+- Signalement sur une seule page, avec la carte toujours visible et un panneau qui change à chaque étape.
   1. Choisir le lieu, avec la position GPS, une adresse de Montréal ou un point touché sur la carte.
   2. Confirmer la zone détectée automatiquement.
-  3. Choisir la catégorie du problème.
-  4. Indiquer le niveau de stress, répondre aux questions et ajouter une photo si on le souhaite.
+  3. Choisir le problème. La carte ne montre alors que les signalements utiles.
+  4. Si le même problème a déjà été signalé à moins de 50 m, voir un résumé anonyme et le rejoindre avec "Moi aussi".
+- Formulaire allégé, avec la photo en haut, les questions sur le problème, puis le niveau de stress (échelle de visages) et la nature du stress. Pour un "Moi aussi", seules les questions sur le ressenti sont posées.
 - Numéro de référence donné à chaque signalement envoyé.
 - Accueil avec les compteurs (envoyés, en cours, résolus) et les derniers signalements.
 - Liste et détail de mes signalements.
@@ -60,7 +61,7 @@ civalert-final/
 └── mobile/                     application citoyenne
     └── src/
         ├── app/                un fichier par écran (expo-router)
-        │   ├── signalement/    les quatre étapes et la confirmation
+        │   ├── signalement/    la page de signalement, le formulaire et la confirmation
         │   └── mes-signalements/
         ├── components/         boutons, cartes, barre du bas, icônes des catégories
         ├── services/           appels à l'API et brouillon du signalement
@@ -130,7 +131,20 @@ psql -d civalert -f server/src/database/migrations/008_optimize_address_search.s
 psql -d civalert -f server/src/database/migrations/009_distance_only_zone_detection.sql
 psql -d civalert -f server/src/database/migrations/010_report_questions.sql
 psql -d civalert -f server/src/database/migrations/011_report_questions_v2.sql
+psql -d civalert -f server/src/database/migrations/012_formulaire_allege.sql
+psql -d civalert -f server/src/database/migrations/013_moi_aussi.sql
 ```
+
+### Lieux nommés (recherche par nom)
+
+Pour pouvoir chercher un lieu par son nom (CEPSUM, Université de Montréal, un lycée...), on importe aussi les lieux nommés d'OpenStreetMap avec un second filtre Lua, puis on lance la migration 014. Cet import ne touche pas aux autres tables.
+
+```bash
+osm2pgsql -d civalert -O flex -S server/src/database/osm/places.lua montreal.osm.pbf
+psql -d civalert -f server/src/database/migrations/014_recherche_lieux.sql
+```
+
+Si on refait cet import plus tard, il faut relancer la migration 014, qui recrée l'index de recherche.
 
 ### Adresses de Montréal
 
