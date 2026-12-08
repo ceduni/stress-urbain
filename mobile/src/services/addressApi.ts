@@ -1,10 +1,14 @@
-// Appels au serveur pour la recherche d'adresses (étape 1 du signalement)
+// Appels au serveur pour la recherche d'adresses et de lieux (étape Lieu du signalement)
 
 import { apiRequest } from './authApi'
 
+// Une proposition est soit une adresse (numéro et rue), soit un lieu nommé
+// comme "CEPSUM" ou "Université de Montréal", avec son type dans detail.
 export type AddressSuggestion = {
   id: string
+  kind: 'address' | 'place'
   label: string
+  detail: string | null
   latitude: number
   longitude: number
 }

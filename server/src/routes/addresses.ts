@@ -1,6 +1,8 @@
 // Route de recherche d'adresses, sous /api/addresses.
-// Elle sert à l'autocomplétion de l'étape 1 du signalement. Elle cherche dans
-// les 345 966 adresses de Montréal importées dans la table municipal_addresses.
+// Elle sert à l'autocomplétion du lieu, dans la page de signalement. Elle cherche
+// dans les 345 966 adresses de Montréal (table municipal_addresses) et, quand le
+// texte ne commence pas par un numéro, dans les lieux nommés d'OpenStreetMap
+// (table osm_places), pour trouver par exemple "CEPSUM" ou "Université de Montréal".
 
 import { Router } from 'express'
 import { z } from 'zod'
@@ -28,6 +30,102 @@ const addressSearchSchema = z.object({
     .optional()
     .default(6),
 })
+
+type PlaceRow = {
+  id: string
+  name: string
+  kind_key: string
+  kind_value: string
+  address: string | null
+  latitude: number
+  longitude: number
+}
+
+// Nom affiché du type de lieu, sous le nom du lieu
+const placeKindLabels: Record<string, string> = {
+  university: 'Université',
+  college: 'Cégep ou collège',
+  school: 'École',
+  kindergarten: 'Garderie',
+  library: 'Bibliothèque',
+  community_centre: 'Centre communautaire',
+  arts_centre: 'Centre culturel',
+  theatre: 'Théâtre',
+  cinema: 'Cinéma',
+  hospital: 'Hôpital',
+  clinic: 'Clinique',
+  townhall: 'Hôtel de ville ou mairie',
+  courthouse: 'Palais de justice',
+  police: 'Poste de police',
+  fire_station: 'Caserne de pompiers',
+  marketplace: 'Marché',
+  bus_station: 'Gare d’autobus',
+  social_facility: 'Service social',
+  place_of_worship: 'Lieu de culte',
+  conference_centre: 'Centre de congrès',
+  events_venue: 'Salle d’événements',
+  sports_centre: 'Centre sportif',
+  stadium: 'Stade',
+  park: 'Parc',
+  playground: 'Aire de jeux',
+  ice_rink: 'Patinoire',
+  swimming_pool: 'Piscine',
+  fitness_centre: 'Centre de conditionnement',
+  garden: 'Jardin',
+  nature_reserve: 'Réserve naturelle',
+  sports_hall: 'Salle de sport',
+  museum: 'Musée',
+  attraction: 'Attraction',
+  gallery: 'Galerie',
+  viewpoint: 'Belvédère',
+  zoo: 'Zoo',
+  aquarium: 'Aquarium',
+  mall: 'Centre commercial',
+  department_store: 'Grand magasin',
+  supermarket: 'Épicerie',
+  station: 'Station ou gare',
+  civic: 'Édifice public',
+  public: 'Édifice public',
+}
+
+// Cherche les lieux nommés. Si la table osm_places n'existe pas encore
+// (import des lieux pas fait), on renvoie simplement une liste vide.
+async function searchPlaces(normalizedQuery: string, limit: number) {
+  try {
+    const result = await pool.query<PlaceRow>(
+      `
+        SELECT * FROM (
+          -- Un seul résultat par nom, pour ne pas afficher dix bâtiments
+          -- qui s'appellent tous "Université de Montréal"
+          SELECT DISTINCT ON (LOWER(name))
+            osm_type || osm_id::TEXT AS id,
+            name,
+            kind_key,
+            kind_value,
+            address,
+            ST_Y(geom)::DOUBLE PRECISION AS latitude,
+            ST_X(geom)::DOUBLE PRECISION AS longitude,
+            WORD_SIMILARITY($1, place_search_text(name, other_names)) AS score
+          FROM osm_places
+          WHERE place_search_text(name, other_names) ILIKE '%' || $1 || '%'
+          ORDER BY LOWER(name), (kind_key = 'building'), osm_type DESC
+        ) AS places
+        ORDER BY score DESC, LENGTH(name)
+        LIMIT $2
+      `,
+      [normalizedQuery, limit],
+    )
+
+    return result.rows
+  } catch (error) {
+    // 42P01 = la table n'existe pas, 42883 = la fonction de la migration 014 manque
+    const code = (error as { code?: string }).code
+    if (code === '42P01' || code === '42883') {
+      return []
+    }
+    throw error
+  }
+}
 
 type AddressRow = {
   id: string
@@ -155,12 +253,34 @@ addressesRouter.get(
         )
       }
 
-      const suggestions = result.rows.map((address) => ({
-        id: address.id,
-        label: address.address_label,
-        latitude: address.latitude,
-        longitude: address.longitude,
+      // Sans numéro, on cherche aussi les lieux nommés. Ils passent en premier,
+      // puis on complète avec les adresses jusqu'au nombre demandé.
+      const places =
+        civicNumber === null ? await searchPlaces(normalizedQuery, Math.min(4, limit)) : []
+
+      const placeSuggestions = places.map((place) => ({
+        id: `place-${place.id}`,
+        kind: 'place' as const,
+        label: place.name,
+        detail: [placeKindLabels[place.kind_value] ?? 'Lieu', place.address]
+          .filter(Boolean)
+          .join(', '),
+        latitude: place.latitude,
+        longitude: place.longitude,
       }))
+
+      const addressSuggestions = result.rows
+        .slice(0, Math.max(limit - placeSuggestions.length, 2))
+        .map((address) => ({
+          id: address.id,
+          kind: 'address' as const,
+          label: address.address_label,
+          detail: null,
+          latitude: address.latitude,
+          longitude: address.longitude,
+        }))
+
+      const suggestions = [...placeSuggestions, ...addressSuggestions]
 
       return response.json({
         query: q,
