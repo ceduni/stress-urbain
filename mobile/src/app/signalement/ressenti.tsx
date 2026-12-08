@@ -1,7 +1,9 @@
 // Étape 4 du signalement, le formulaire.
 // Les questions viennent du serveur et changent selon la zone et la catégorie.
-// La personne donne son niveau de stress, répond aux questions, peut ajouter
-// une description et une photo, puis envoie le tout au serveur.
+// Pour un "moi aussi", seules les questions sur le ressenti sont posées.
+// Ordre du formulaire, la photo (facultative), les questions sur le problème,
+// celles sur le lieu, puis le ressenti (niveau de stress et nature du stress),
+// la situation de la personne et un commentaire. Ensuite on envoie le tout au serveur.
 
 import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
@@ -11,6 +13,7 @@ import {
   ActivityIndicator,
   Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -25,6 +28,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { LoadingState } from '@/components/LoadingState'
+import { StressFace, stressColors } from '@/components/StressFace'
 import { ApiError } from '@/services/authApi'
 import {
   createReport,
@@ -50,15 +54,16 @@ const sectionTitles: Record<ReportQuestion['section'], string> = {
 }
 
 // Ordre d'affichage des sections dans le formulaire
-const sectionOrder: ReportQuestion['section'][] = ['common', 'category', 'zone']
+const sectionOrder: ReportQuestion['section'][] = ['category', 'zone', 'common']
 
-// Libellé et hauteur de chaque niveau de stress (affichage seulement)
+// Les 5 niveaux de stress. Chaque niveau a un visage (StressFace), un nom et une phrase
+// qui aide la personne à choisir. Seul le chiffre est envoyé au serveur.
 const stressLevels = [
-  { level: 1, label: 'Très faible', height: 36 },
-  { level: 2, label: 'Faible', height: 48 },
-  { level: 3, label: 'Moyen', height: 60 },
-  { level: 4, label: 'Élevé', height: 72 },
-  { level: 5, label: 'Très élevé', height: 84 },
+  { level: 1, label: 'Un peu gêné', description: 'Ça m’a dérangé, sans plus.' },
+  { level: 2, label: 'Gêné', description: 'J’ai dû faire attention ou ralentir.' },
+  { level: 3, label: 'Stressé', description: 'J’étais tendu ou mal à l’aise.' },
+  { level: 4, label: 'Très stressé', description: 'Je me suis senti en danger ou bloqué.' },
+  { level: 5, label: 'Extrêmement stressé', description: 'J’ai eu peur ou j’ai dû renoncer.' },
 ]
 
 // Vrai si la question a une réponse. Une case oui/non compte toujours comme répondue.
@@ -75,7 +80,11 @@ function isAnswered(question: ReportQuestion, value: AnswerValue | undefined) {
 export default function ReportFeelingScreen() {
   const insets = useSafeAreaInsets()
   const draft = useMemo(() => getReportDraft(), [])
-  const { location, selectedContext, selectedCategory } = draft
+  const { location, selectedContext, selectedCategory, joinedGroup } = draft
+
+  // "Moi aussi" : le problème est déjà décrit par les autres,
+  // on ne pose que les questions sur le ressenti
+  const isJoining = joinedGroup !== null
 
   const scrollReference = useRef<ScrollViewInstance>(null)
   // Position de chaque question dans sa section, et position de chaque section,
@@ -90,6 +99,7 @@ export default function ReportFeelingScreen() {
   const [stressLevel, setStressLevel] = useState<number | null>(null)
   const [answers, setAnswers] = useState<Record<string, AnswerValue>>({})
   const [description, setDescription] = useState('')
+  const [isScaleInfoVisible, setIsScaleInfoVisible] = useState(false)
   const [photo, setPhoto] = useState<SelectedPhoto | null>(null)
   const [photoError, setPhotoError] = useState('')
 
@@ -120,7 +130,11 @@ export default function ReportFeelingScreen() {
           return
         }
 
-        setQuestions(result.questions)
+        setQuestions(
+          isJoining
+            ? result.questions.filter((question) => question.section === 'common')
+            : result.questions,
+        )
 
         // Les questions oui ou non commencent à non
         const initialAnswers: Record<string, AnswerValue> = {}
@@ -166,6 +180,10 @@ export default function ReportFeelingScreen() {
 
     return groups.filter((group) => group.questions.length > 0)
   }, [questions])
+
+  // Le problème et le lieu d'abord, le ressenti ensuite (voir l'affichage plus bas)
+  const problemGroups = choiceQuestionsBySection.filter((group) => group.section !== 'common')
+  const commonGroups = choiceQuestionsBySection.filter((group) => group.section === 'common')
 
   const booleanQuestions = questions.filter((question) => question.answerType === 'boolean')
 
@@ -299,6 +317,7 @@ export default function ReportFeelingScreen() {
           osmId: selectedContext.osmId,
         },
         answers,
+        joinedReportId: joinedGroup?.id ?? null,
       })
 
       // Le signalement est enregistré. La photo est envoyée ensuite.
@@ -321,6 +340,7 @@ export default function ReportFeelingScreen() {
         zoneName: selectedContext.zoneName,
         place: selectedContext.featureName ?? location.addressLabel,
         photoError: photoUploadError,
+        joinedPeopleCount: joinedGroup ? joinedGroup.peopleCount + 1 : null,
       })
 
       clearReportDraft()
@@ -366,14 +386,31 @@ export default function ReportFeelingScreen() {
           contentContainerStyle={stepStyles.content}
         >
           <View style={styles.intro}>
-            <Text style={stepStyles.title}>Vos habitudes, votre ressenti</Text>
+            <Text style={stepStyles.title}>
+              {isJoining ? 'Votre expérience' : 'Décrivez le problème'}
+            </Text>
 
-            {/* Rappel de la catégorie et de la zone choisies */}
-            <View style={styles.summaryChip}>
-              <Text style={styles.summaryText} numberOfLines={1}>
-                {selectedCategory.name} · {selectedContext.zoneName}
-              </Text>
-            </View>
+            {isJoining ? (
+              // Rappel du problème rejoint avec "moi aussi"
+              <View style={styles.joinBanner}>
+                <Text style={styles.joinBannerTitle}>
+                  Vous rejoignez, {selectedCategory.name.toLowerCase()}
+                </Text>
+                <Text style={styles.joinBannerText}>
+                  {joinedGroup.peopleCount > 1
+                    ? `${joinedGroup.peopleCount} personnes ont déjà signalé ce problème.`
+                    : 'Une personne a déjà signalé ce problème.'}{' '}
+                  Il est déjà décrit, dites-nous seulement comment vous l’avez vécu.
+                </Text>
+              </View>
+            ) : (
+              // Rappel de la catégorie et de la zone choisies
+              <View style={styles.summaryChip}>
+                <Text style={styles.summaryText} numberOfLines={1}>
+                  {selectedCategory.name} · {selectedContext.zoneName}
+                </Text>
+              </View>
+            )}
           </View>
 
           {isLoadingQuestions && (
@@ -387,7 +424,74 @@ export default function ReportFeelingScreen() {
 
           {showForm && (
             <>
-              {/* Intensité du stress */}
+              {/* Photo en premier, facultative */}
+              <View style={stepStyles.card}>
+                <Text style={styles.questionLabel}>Photo (facultatif)</Text>
+                <Text style={styles.questionHelp}>
+                  Évitez de photographier le visage des personnes ou les plaques
+                  d’immatriculation.
+                </Text>
+
+                {photo ? (
+                  <View style={styles.photoPreview}>
+                    <Image source={{ uri: photo.uri }} style={styles.photoImage} />
+
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Retirer la photo"
+                      onPress={() => setPhoto(null)}
+                      style={styles.photoRemove}
+                    >
+                      <X size={18} color={colors.white} />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <View style={styles.photoButtons}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => void pickPhoto('camera')}
+                      style={styles.photoButton}
+                    >
+                      <View style={styles.photoIcon}>
+                        <Camera size={22} color={ui.orangeIcon} />
+                      </View>
+                      <Text style={styles.photoButtonText}>Prendre une photo</Text>
+                    </Pressable>
+
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => void pickPhoto('library')}
+                      style={styles.photoButton}
+                    >
+                      <View style={styles.photoIcon}>
+                        <ImagePlus size={22} color={ui.orangeIcon} />
+                      </View>
+                      <Text style={styles.photoButtonText}>Choisir une photo</Text>
+                    </Pressable>
+                  </View>
+                )}
+
+                {photoError !== '' && <Text style={styles.missingText}>{photoError}</Text>}
+              </View>
+
+              {/* Questions sur le problème, puis sur le lieu */}
+              <QuestionGroups
+                groups={problemGroups}
+                answers={answers}
+                missingCodes={missingCodes}
+                onSelect={setAnswer}
+                onToggle={toggleMultipleChoice}
+                onSectionLayout={(section, y) => {
+                  sectionOffsets.current[section] = y
+                }}
+                onQuestionLayout={(code, section, y) => {
+                  questionPositions.current[code] = { section, y }
+                }}
+              />
+
+              <Text style={styles.sectionTitle}>Votre ressenti</Text>
+
+              {/* Niveau de stress, avec un visage et une phrase pour chaque niveau */}
               <View
                 style={[stepStyles.card, missingCodes.includes('stress_level') && styles.cardMissing]}
                 onLayout={(event) => {
@@ -399,23 +503,30 @@ export default function ReportFeelingScreen() {
               >
                 <View style={styles.scaleHeader}>
                   <Text style={styles.questionLabel}>Niveau de stress</Text>
-                  {selectedStress && (
-                    <Text style={styles.scaleValue}>{selectedStress.label}</Text>
-                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Comprendre l’échelle de stress"
+                    hitSlop={8}
+                    onPress={() => setIsScaleInfoVisible(true)}
+                    style={styles.infoButton}
+                  >
+                    <Info size={16} color={ui.accentText} />
+                    <Text style={styles.infoButtonText}>L’échelle</Text>
+                  </Pressable>
                 </View>
                 <Text style={styles.questionHelp}>
-                  Évaluez le niveau de stress ressenti à cet endroit.
+                  Touchez le visage qui ressemble le plus à ce que vous avez ressenti.
                 </Text>
 
                 <View style={styles.scaleRow} accessibilityRole="radiogroup">
-                  {stressLevels.map(({ level, height }) => {
+                  {stressLevels.map(({ level, label }) => {
                     const isSelected = stressLevel === level
 
                     return (
                       <Pressable
                         key={level}
                         accessibilityRole="radio"
-                        accessibilityLabel={`Stress ${level} sur 5`}
+                        accessibilityLabel={`${level} sur 5, ${label}`}
                         accessibilityState={{ checked: isSelected }}
                         onPress={() => {
                           setStressLevel(level)
@@ -424,12 +535,17 @@ export default function ReportFeelingScreen() {
                           )
                         }}
                         style={[
-                          styles.scaleBar,
-                          { height },
-                          isSelected && styles.scaleBarSelected,
+                          styles.scaleTile,
+                          isSelected && [
+                            styles.scaleTileSelected,
+                            { borderColor: stressColors[level] },
+                          ],
                         ]}
                       >
-                        <Text style={[styles.scaleText, isSelected && styles.scaleTextSelected]}>
+                        <StressFace level={level} size={34} />
+                        <Text
+                          style={[styles.scaleText, isSelected && { color: stressColors[level] }]}
+                        >
                           {level}
                         </Text>
                       </Pressable>
@@ -437,10 +553,17 @@ export default function ReportFeelingScreen() {
                   })}
                 </View>
 
-                <View style={styles.scaleLegend}>
-                  <Text style={styles.scaleLegendText}>Très faible</Text>
-                  <Text style={styles.scaleLegendText}>Très élevé</Text>
-                </View>
+                {selectedStress ? (
+                  <View style={styles.scaleChoice}>
+                    <Text style={styles.scaleChoiceLabel}>{selectedStress.label}</Text>
+                    <Text style={styles.scaleChoiceText}>{selectedStress.description}</Text>
+                  </View>
+                ) : (
+                  <View style={styles.scaleLegend}>
+                    <Text style={styles.scaleLegendText}>Un peu gêné</Text>
+                    <Text style={styles.scaleLegendText}>Extrêmement stressé</Text>
+                  </View>
+                )}
 
                 {missingCodes.includes('stress_level') && (
                   <Text style={styles.missingText}>Veuillez choisir un niveau.</Text>
@@ -454,47 +577,20 @@ export default function ReportFeelingScreen() {
                 </Text>
               </View>
 
-              {/* Questions à choix, par section */}
-              {choiceQuestionsBySection.map((group) => (
-                <View
-                  key={group.section}
-                  style={styles.section}
-                  onLayout={(event) => {
-                    sectionOffsets.current[group.section] = event.nativeEvent.layout.y
-                  }}
-                >
-                  {group.section !== 'common' && (
-                    <Text style={styles.sectionTitle}>{sectionTitles[group.section]}</Text>
-                  )}
-
-                  {group.questions.map((question) => (
-                    <View
-                      key={question.code}
-                      style={[
-                        stepStyles.card,
-                        missingCodes.includes(question.code) && styles.cardMissing,
-                      ]}
-                      onLayout={(event) => {
-                        questionPositions.current[question.code] = {
-                          section: group.section,
-                          y: event.nativeEvent.layout.y,
-                        }
-                      }}
-                    >
-                      <QuestionField
-                        question={question}
-                        value={answers[question.code]}
-                        onSelect={(value) => setAnswer(question.code, value)}
-                        onToggle={(value) => toggleMultipleChoice(question.code, value)}
-                      />
-
-                      {missingCodes.includes(question.code) && (
-                        <Text style={styles.missingText}>Veuillez répondre à cette question.</Text>
-                      )}
-                    </View>
-                  ))}
-                </View>
-              ))}
+              {/* Questions générales sur le ressenti */}
+              <QuestionGroups
+                groups={commonGroups}
+                answers={answers}
+                missingCodes={missingCodes}
+                onSelect={setAnswer}
+                onToggle={toggleMultipleChoice}
+                onSectionLayout={(section, y) => {
+                  sectionOffsets.current[section] = y
+                }}
+                onQuestionLayout={(code, section, y) => {
+                  questionPositions.current[code] = { section, y }
+                }}
+              />
 
               {/* Situation de la personne */}
               {booleanQuestions.length > 0 && (
@@ -531,9 +627,9 @@ export default function ReportFeelingScreen() {
                 </View>
               )}
 
-              {/* Détails facultatifs */}
+              {/* Commentaire facultatif, à la fin */}
               <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Ajouter des détails</Text>
+                <Text style={styles.sectionTitle}>Autre chose à ajouter ?</Text>
 
                 <View style={stepStyles.card}>
                   <Text style={styles.questionLabel}>Description (facultatif)</Text>
@@ -551,55 +647,6 @@ export default function ReportFeelingScreen() {
                   />
 
                   <Text style={styles.characterCount}>{description.length} / 2000</Text>
-                </View>
-
-                <View style={stepStyles.card}>
-                  <Text style={styles.questionLabel}>Photo (facultatif)</Text>
-                  <Text style={styles.questionHelp}>
-                    Évitez de photographier le visage des personnes ou les plaques
-                    d’immatriculation.
-                  </Text>
-
-                  {photo ? (
-                    <View style={styles.photoPreview}>
-                      <Image source={{ uri: photo.uri }} style={styles.photoImage} />
-
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Retirer la photo"
-                        onPress={() => setPhoto(null)}
-                        style={styles.photoRemove}
-                      >
-                        <X size={18} color={colors.white} />
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <View style={styles.photoButtons}>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => void pickPhoto('camera')}
-                        style={styles.photoButton}
-                      >
-                        <View style={styles.photoIcon}>
-                          <Camera size={22} color={ui.orangeIcon} />
-                        </View>
-                        <Text style={styles.photoButtonText}>Prendre une photo</Text>
-                      </Pressable>
-
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => void pickPhoto('library')}
-                        style={styles.photoButton}
-                      >
-                        <View style={styles.photoIcon}>
-                          <ImagePlus size={22} color={ui.orangeIcon} />
-                        </View>
-                        <Text style={styles.photoButtonText}>Choisir une photo</Text>
-                      </Pressable>
-                    </View>
-                  )}
-
-                  {photoError !== '' && <Text style={styles.missingText}>{photoError}</Text>}
                 </View>
               </View>
 
@@ -643,7 +690,121 @@ export default function ReportFeelingScreen() {
           </View>
         )}
       </KeyboardAvoidingView>
+
+      {/* Explication de l'échelle de stress. On ne la rend que quand elle est ouverte,
+          sinon une fenêtre cachée peut bloquer les touchers sur iPhone. */}
+      {isScaleInfoVisible && (
+        <Modal
+          transparent
+          animationType="fade"
+          visible
+          onRequestClose={() => setIsScaleInfoVisible(false)}
+        >
+          <Pressable
+            accessibilityLabel="Fermer"
+            style={styles.modalBackdrop}
+            onPress={() => setIsScaleInfoVisible(false)}
+          >
+            <Pressable style={styles.modalCard} onPress={() => {}}>
+              <Text style={styles.modalTitle}>L’échelle de stress</Text>
+              <Text style={styles.questionHelp}>
+                Il n’y a pas de mauvaise réponse. Choisissez ce qui décrit le mieux votre
+                expérience à cet endroit.
+              </Text>
+
+              <View style={styles.modalList}>
+                {stressLevels.map(({ level, label, description }) => (
+                  <View key={level} style={styles.modalRow}>
+                    <View style={styles.modalIcon}>
+                      <StressFace level={level} size={30} />
+                    </View>
+                    <View style={styles.modalRowText}>
+                      <Text style={styles.modalRowLabel}>
+                        {level}. {label}
+                      </Text>
+                      <Text style={styles.modalRowDescription}>{description}</Text>
+                    </View>
+                  </View>
+                ))}
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setIsScaleInfoVisible(false)}
+                style={styles.modalButton}
+              >
+                <Text style={styles.modalButtonText}>Compris</Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      )}
     </View>
+  )
+}
+
+type QuestionGroup = {
+  section: ReportQuestion['section']
+  questions: ReportQuestion[]
+}
+
+type QuestionGroupsProps = {
+  groups: QuestionGroup[]
+  answers: Record<string, AnswerValue>
+  missingCodes: string[]
+  onSelect: (code: string, value: string) => void
+  onToggle: (code: string, value: string) => void
+  onSectionLayout: (section: string, y: number) => void
+  onQuestionLayout: (code: string, section: string, y: number) => void
+}
+
+// Affiche des groupes de questions, chacun avec son titre et ses cartes.
+// Utilisé deux fois, pour le problème et le lieu, puis pour le ressenti.
+// Les positions sont remontées pour pouvoir défiler jusqu'à une question oubliée.
+function QuestionGroups({
+  groups,
+  answers,
+  missingCodes,
+  onSelect,
+  onToggle,
+  onSectionLayout,
+  onQuestionLayout,
+}: QuestionGroupsProps) {
+  return (
+    <>
+      {groups.map((group) => (
+        <View
+          key={group.section}
+          style={styles.section}
+          onLayout={(event) => onSectionLayout(group.section, event.nativeEvent.layout.y)}
+        >
+          {group.section !== 'common' && (
+            <Text style={styles.sectionTitle}>{sectionTitles[group.section]}</Text>
+          )}
+
+          {group.questions.map((question) => (
+            <View
+              key={question.code}
+              style={[stepStyles.card, missingCodes.includes(question.code) && styles.cardMissing]}
+              onLayout={(event) =>
+                onQuestionLayout(question.code, group.section, event.nativeEvent.layout.y)
+              }
+            >
+              <QuestionField
+                question={question}
+                value={answers[question.code]}
+                onSelect={(value) => onSelect(question.code, value)}
+                onToggle={(value) => onToggle(question.code, value)}
+              />
+
+              {missingCodes.includes(question.code) && (
+                <Text style={styles.missingText}>Veuillez répondre à cette question.</Text>
+              )}
+            </View>
+          ))}
+        </View>
+      ))}
+    </>
   )
 }
 
@@ -720,6 +881,23 @@ const styles = StyleSheet.create({
   intro: {
     gap: 10,
   },
+  joinBanner: {
+    gap: 4,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: colors.navy,
+  },
+  joinBannerTitle: {
+    color: colors.white,
+    fontFamily: fonts.dmBold,
+    fontSize: 15,
+  },
+  joinBannerText: {
+    color: '#B8C4D9',
+    fontFamily: fonts.dmRegular,
+    fontSize: 13.5,
+    lineHeight: 19,
+  },
   summaryChip: {
     alignSelf: 'flex-start',
     maxWidth: '100%',
@@ -785,45 +963,71 @@ const styles = StyleSheet.create({
   // Échelle de stress
   scaleHeader: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
-  scaleValue: {
-    color: '#D9480F',
+  infoButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: ui.selectedBackground,
+  },
+  infoButtonText: {
+    color: ui.accentText,
     fontFamily: fonts.dmBold,
-    fontSize: 15,
+    fontSize: 13,
   },
   scaleRow: {
-    height: 84,
     flexDirection: 'row',
-    alignItems: 'flex-end',
     gap: 8,
     marginTop: 14,
   },
-  scaleBar: {
+  scaleTile: {
     flex: 1,
+    height: 70,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
+    gap: 4,
+    borderRadius: 14,
+    borderWidth: 2,
+    borderColor: 'transparent',
     backgroundColor: ui.neutralIcon,
   },
-  scaleBarSelected: {
-    backgroundColor: colors.navy,
+  scaleTileSelected: {
+    backgroundColor: colors.white,
     shadowColor: '#0E1A3D',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 4,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    elevation: 3,
   },
   scaleText: {
     color: ui.muted,
     fontFamily: fonts.dmBold,
+    fontSize: 13,
+  },
+  scaleChoice: {
+    marginTop: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: ui.selectedBackground,
+  },
+  scaleChoiceLabel: {
+    color: colors.navy,
+    fontFamily: fonts.dmBold,
     fontSize: 15,
   },
-  scaleTextSelected: {
-    color: colors.orange,
-    fontSize: 17,
+  scaleChoiceText: {
+    marginTop: 2,
+    color: ui.muted,
+    fontFamily: fonts.dmMedium,
+    fontSize: 14,
+    lineHeight: 19,
   },
   scaleLegend: {
     flexDirection: 'row',
@@ -834,6 +1038,70 @@ const styles = StyleSheet.create({
     color: ui.placeholder,
     fontFamily: fonts.dmMedium,
     fontSize: 13,
+  },
+
+  // Fenêtre qui explique l'échelle de stress
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: 20,
+    backgroundColor: 'rgba(14, 27, 60, 0.45)',
+  },
+  modalCard: {
+    gap: 10,
+    padding: 20,
+    borderRadius: 24,
+    backgroundColor: ui.background,
+  },
+  modalTitle: {
+    color: colors.navy,
+    fontFamily: fonts.balooExtraBold,
+    fontSize: 24,
+    lineHeight: 30,
+  },
+  modalList: {
+    gap: 10,
+    marginTop: 4,
+  },
+  modalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  modalIcon: {
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 13,
+    backgroundColor: ui.neutralIcon,
+  },
+  modalRowText: {
+    flex: 1,
+  },
+  modalRowLabel: {
+    color: colors.navy,
+    fontFamily: fonts.dmBold,
+    fontSize: 15,
+  },
+  modalRowDescription: {
+    color: ui.muted,
+    fontFamily: fonts.dmMedium,
+    fontSize: 13.5,
+    lineHeight: 18,
+  },
+  modalButton: {
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+    borderRadius: 16,
+    backgroundColor: colors.orange,
+  },
+  modalButtonText: {
+    color: colors.navy,
+    fontFamily: fonts.dmBold,
+    fontSize: 16,
   },
 
   notice: {
