@@ -1,8 +1,9 @@
 // Brouillon du signalement en cours.
-// Le signalement se fait en 4 écrans. Chaque écran ajoute ses choix ici (le point,
-// la zone, la catégorie), et le dernier écran envoie le tout au serveur.
+// La page de signalement ajoute ici le point, la zone, la catégorie et, pour un
+// "moi aussi", le groupe rejoint. L'écran du formulaire envoie ensuite le tout au serveur.
 // On le garde en mémoire tant que l'app est ouverte. Il est vidé après l'envoi.
 
+import type { NearbyGroup } from './reportApi'
 import type {
   ContextSubtype,
   ProblemCategory,
@@ -40,6 +41,8 @@ export type ReportDraft = {
   detectedContexts: ZoneContext[]
   selectedContext: ChosenContext | null
   selectedCategory: ProblemCategory | null
+  // Groupe rejoint avec "moi aussi". Vide pour un nouveau signalement.
+  joinedGroup: NearbyGroup | null
 }
 
 const emptyDraft: ReportDraft = {
@@ -48,6 +51,7 @@ const emptyDraft: ReportDraft = {
   detectedContexts: [],
   selectedContext: null,
   selectedCategory: null,
+  joinedGroup: null,
 }
 
 // Le brouillon lui-même, partagé par tous les écrans du signalement
@@ -74,6 +78,8 @@ export type SubmittedReport = {
   zoneName: string
   place: string | null
   photoError: string | null
+  // Pour un "moi aussi", combien de personnes signalent maintenant ce problème
+  joinedPeopleCount: number | null
 }
 
 let lastSubmittedReport: SubmittedReport | null = null

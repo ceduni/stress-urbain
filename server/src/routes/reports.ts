@@ -6,6 +6,7 @@
  * POST /api/reports/:id/photos      ajouter une photo à un signalement
  * GET  /api/reports/mine            signalements de l'utilisateur connecté et compteurs
  * GET  /api/reports/map             signalements visibles sur la carte (anonymes)
+ * GET  /api/reports/nearby          groupes du même problème tout près d'un point
  * GET  /api/reports/:id             détail d'un signalement de l'utilisateur connecté
  */
 
@@ -124,7 +125,7 @@ function formatQuestion(question: QuestionRow) {
 // Questions qui s'appliquent à une zone et à une catégorie.
 // Une question sans règle de ciblage est posée à tout le monde. Sinon, elle est
 // posée si une de ses règles correspond à la zone et à la catégorie choisies.
-// Elles sont triées par section, d'abord le ressenti, puis le lieu, puis le problème.
+// Elles sont triées par section, d'abord le problème, puis le lieu, puis le ressenti.
 async function loadQuestions(
   zoneCode: string,
   categoryCode: string,
@@ -166,7 +167,7 @@ async function loadQuestions(
 
       ORDER BY
         CASE question.section
-          WHEN 'common' THEN 1
+          WHEN 'category' THEN 1
           WHEN 'zone' THEN 2
           ELSE 3
         END,
@@ -343,6 +344,9 @@ const createReportSchema = z.object({
     z.string(),
     z.union([z.string().max(80), z.array(z.string().max(80)).max(20), z.boolean()]),
   ),
+
+  // Rempli seulement pour un "moi aussi" : le signalement que la personne rejoint
+  joinedReportId: z.string().regex(/^\d+$/).nullable().optional(),
 })
 
 type DetectedContextRow = {
@@ -355,6 +359,66 @@ type DetectedContextRow = {
   feature_name: string | null
   distance_m: string
   osm_tags: Record<string, string>
+}
+
+// Vérifie qu'on peut rejoindre ce signalement avec un "moi aussi".
+// Il doit exister, être encore ouvert, avoir la même catégorie, et la personne
+// ne doit pas déjà faire partie du groupe. Renvoie l'id du premier signalement du groupe.
+type JoinCheck = { ok: true; rootId: string } | { ok: false; status: number; error: string }
+
+async function checkJoinTarget(
+  reportId: string,
+  categoryCode: string,
+  userId: string,
+): Promise<JoinCheck> {
+  const target = await pool.query<{
+    root_id: string
+    category_code: string
+    status: string
+  }>(
+    `
+      SELECT
+        COALESCE(report.joined_report_id, report.id) AS root_id,
+        root.category_code,
+        root.status
+      FROM reports AS report
+      JOIN reports AS root
+        ON root.id = COALESCE(report.joined_report_id, report.id)
+      WHERE report.id = $1
+    `,
+    [reportId],
+  )
+
+  const row = target.rows[0]
+
+  if (!row) {
+    return { ok: false, status: 404, error: 'Le signalement à rejoindre est introuvable.' }
+  }
+
+  if (row.category_code !== categoryCode) {
+    return { ok: false, status: 400, error: 'Ce signalement concerne un autre problème.' }
+  }
+
+  if (!['new', 'in_progress'].includes(row.status)) {
+    return { ok: false, status: 400, error: 'Ce problème est déjà réglé ou fermé.' }
+  }
+
+  const alreadyMember = await pool.query(
+    `
+      SELECT 1
+      FROM reports
+      WHERE (id = $1 OR joined_report_id = $1)
+        AND user_id = $2
+      LIMIT 1
+    `,
+    [row.root_id, userId],
+  )
+
+  if ((alreadyMember.rowCount ?? 0) > 0) {
+    return { ok: false, status: 409, error: 'Vous avez déjà signalé ce problème.' }
+  }
+
+  return { ok: true, rootId: row.root_id }
 }
 
 // Numéro affiché au citoyen, par exemple SIG-2026-0042.
@@ -397,7 +461,29 @@ reportsRouter.post('/', async (request, response, next) => {
       })
     }
 
-    const questions = await loadQuestions(selectedContext.zoneCode, report.categoryCode)
+    // "Moi aussi" : on vérifie le signalement rejoint et on garde le premier du groupe
+    let joinedReportId: string | null = null
+
+    if (report.joinedReportId) {
+      const join = await checkJoinTarget(
+        report.joinedReportId,
+        report.categoryCode,
+        request.session.userId!,
+      )
+
+      if (!join.ok) {
+        return response.status(join.status).json({ message: join.error })
+      }
+
+      joinedReportId = join.rootId
+    }
+
+    // Pour un "moi aussi", le problème est déjà décrit par les autres.
+    // On ne garde donc que les questions sur le ressenti.
+    const allQuestions = await loadQuestions(selectedContext.zoneCode, report.categoryCode)
+    const questions = joinedReportId
+      ? allQuestions.filter((question) => question.section === 'common')
+      : allQuestions
     const { errors, cleanedAnswers } = validateAnswers(questions, report.answers)
 
     if (Object.keys(errors).length > 0) {
@@ -451,12 +537,13 @@ reportsRouter.post('/', async (request, response, next) => {
           location,
           location_accuracy_m,
           location_source,
-          address_label
+          address_label,
+          joined_report_id
         )
         VALUES (
           $1, $2, $3, $4, NOW(),
           ST_SetSRID(ST_MakePoint($5, $6), 4326)::GEOGRAPHY,
-          $7, $8, $9
+          $7, $8, $9, $10
         )
         RETURNING id, created_at
       `,
@@ -470,6 +557,7 @@ reportsRouter.post('/', async (request, response, next) => {
         location.accuracy,
         location.source,
         location.addressLabel,
+        joinedReportId,
       ],
     )
 
@@ -553,6 +641,7 @@ reportsRouter.post('/', async (request, response, next) => {
         id: createdReport.id,
         reference: formatReference(createdReport.id, createdReport.created_at),
         createdAt: createdReport.created_at,
+        joinedReportId,
       },
     })
   } catch (error) {
@@ -690,6 +779,7 @@ type ReportSummaryRow = {
   context_subtype: string | null
   feature_name: string | null
   photo_count: string
+  joined_report_id: string | null
 }
 
 function formatReportSummary(report: ReportSummaryRow) {
@@ -707,6 +797,7 @@ function formatReportSummary(report: ReportSummaryRow) {
     contextSubtype: report.context_subtype,
     featureName: report.feature_name,
     photoCount: Number(report.photo_count),
+    isJoined: report.joined_report_id !== null,
   }
 }
 
@@ -725,6 +816,7 @@ const reportSummarySelect = `
     zone.name AS zone_name,
     context.context_subtype,
     context.feature_name,
+    report.joined_report_id,
     (
       SELECT COUNT(*)
       FROM report_photos AS photo
@@ -944,6 +1036,252 @@ reportsRouter.get('/map', async (request, response, next) => {
         createdAt: report.created_at,
         isMine: report.is_mine,
       })),
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
+/* -------------------------------------------------------------------------- */
+/*  Signalements proches, pour le "moi aussi"                                  */
+/* -------------------------------------------------------------------------- */
+
+// Un groupe, c'est un premier signalement et tous ceux qui l'ont rejoint.
+// Les premiers signalements à moins de 25 m l'un de l'autre sont aussi réunis,
+// pour que deux personnes qui ont signalé le même endroit sans se voir forment
+// une seule bulle.
+const groupMergeDistanceMeters = 25
+
+const nearbyQuerySchema = z.object({
+  latitude: z.coerce.number().min(-90).max(90),
+  longitude: z.coerce.number().min(-180).max(180),
+  category: z.string().regex(/^[a-z_]{2,80}$/),
+  radius: z.coerce.number().int().min(10).max(200).optional().default(50),
+})
+
+type NearbyGroupRow = {
+  root_id: string
+  member_ids: string[]
+  latitude: number
+  longitude: number
+  distance_m: number
+  people_count: string
+  report_count: string
+  average_stress: string
+  last_reported_at: Date
+  is_mine: boolean
+  zone_name: string | null
+  address_label: string | null
+}
+
+type AnswerCountRow = {
+  question_code: string
+  options: QuestionOption[]
+  is_required: boolean
+  section: string
+  value: string
+  answer_count: string
+}
+
+// Résumé d'une question pour un groupe : la réponse la plus donnée,
+// combien de personnes l'ont choisie, et sur combien de réponses
+function topAnswer(rows: AnswerCountRow[]) {
+  if (rows.length === 0) {
+    return null
+  }
+
+  const best = rows.reduce((top, row) =>
+    Number(row.answer_count) > Number(top.answer_count) ? row : top,
+  )
+
+  return {
+    label: best.options.find((option) => option.value === best.value)?.label ?? best.value,
+    count: Number(best.answer_count),
+  }
+}
+
+// GET /api/reports/nearby?latitude=...&longitude=...&category=...
+// Groupes de signalements encore ouverts, de la même catégorie, près du point.
+// On ne renvoie jamais qui a signalé, seulement des résumés.
+reportsRouter.get('/nearby', async (request, response, next) => {
+  try {
+    const validation = nearbyQuerySchema.safeParse(request.query)
+
+    if (!validation.success) {
+      return response.status(400).json({ message: 'La position ou la catégorie est invalide.' })
+    }
+
+    const { latitude, longitude, category, radius } = validation.data
+
+    const groups = await pool.query<NearbyGroupRow>(
+      `
+        WITH point AS (
+          SELECT ST_SetSRID(ST_MakePoint($2, $1), 4326)::GEOGRAPHY AS location
+        ),
+
+        -- Premiers signalements ouverts de cette catégorie, assez près du point
+        roots AS (
+          SELECT report.id, report.location, report.created_at
+          FROM reports AS report, point
+          WHERE report.joined_report_id IS NULL
+            AND report.category_code = $3
+            AND report.status IN ('new', 'in_progress')
+            AND ST_DWithin(report.location, point.location, $4)
+        ),
+
+        -- Réunit les premiers signalements très proches (distance en mètres, projection MTM 8)
+        clusters AS (
+          SELECT
+            id,
+            location,
+            created_at,
+            ST_ClusterDBSCAN(
+              ST_Transform(location::GEOMETRY, 32188),
+              eps := $5,
+              minpoints := 1
+            ) OVER () AS cluster
+          FROM roots
+        ),
+
+        -- Tous les signalements de chaque groupe, "moi aussi" compris
+        members AS (
+          SELECT clusters.cluster, member.*
+          FROM clusters
+          JOIN reports AS member
+            ON member.id = clusters.id
+            OR member.joined_report_id = clusters.id
+        ),
+
+        -- Le plus ancien premier signalement donne la position et l'id du groupe
+        group_roots AS (
+          SELECT DISTINCT ON (cluster) cluster, id, location
+          FROM clusters
+          ORDER BY cluster, created_at
+        )
+
+        SELECT
+          group_roots.id AS root_id,
+          ARRAY_AGG(members.id::TEXT) AS member_ids,
+          ST_Y(group_roots.location::GEOMETRY) AS latitude,
+          ST_X(group_roots.location::GEOMETRY) AS longitude,
+          ROUND(ST_Distance(group_roots.location, point.location)) AS distance_m,
+          COUNT(DISTINCT members.user_id) AS people_count,
+          COUNT(*) AS report_count,
+          ROUND(AVG(members.stress_level), 1) AS average_stress,
+          MAX(members.created_at) AS last_reported_at,
+          BOOL_OR(members.user_id = $6) AS is_mine,
+          (
+            SELECT zone.name
+            FROM report_zone_contexts AS context
+            JOIN zone_types AS zone ON zone.code = context.zone_code
+            WHERE context.report_id = group_roots.id AND context.is_primary
+            LIMIT 1
+          ) AS zone_name,
+          (SELECT address_label FROM reports WHERE id = group_roots.id) AS address_label
+
+        FROM members
+        JOIN group_roots ON group_roots.cluster = members.cluster
+        CROSS JOIN point
+        GROUP BY group_roots.id, group_roots.location, point.location
+        ORDER BY distance_m
+      `,
+      [latitude, longitude, category, radius, groupMergeDistanceMeters, request.session.userId],
+    )
+
+    const allMemberIds = groups.rows.flatMap((group) => group.member_ids)
+
+    // Réponses de tous les membres, comptées par question et par valeur.
+    // Une réponse à choix multiples compte une fois pour chaque choix.
+    const [answers, photos] = await Promise.all([
+      allMemberIds.length === 0
+        ? { rows: [] as Array<AnswerCountRow & { report_id: string }> }
+        : pool.query<AnswerCountRow & { report_id: string }>(
+            `
+              SELECT
+                answer.report_id::TEXT AS report_id,
+                answer.question_code,
+                question.options,
+                question.is_required,
+                question.section,
+                value.value,
+                1 AS answer_count
+              FROM report_answers AS answer
+              JOIN report_questions AS question
+                ON question.code = answer.question_code
+              CROSS JOIN LATERAL (
+                SELECT JSONB_ARRAY_ELEMENTS_TEXT(answer.answer) AS value
+                WHERE JSONB_TYPEOF(answer.answer) = 'array'
+                UNION ALL
+                SELECT answer.answer #>> '{}'
+                WHERE JSONB_TYPEOF(answer.answer) = 'string'
+              ) AS value
+              WHERE answer.report_id = ANY($1::BIGINT[])
+                AND question.answer_type <> 'boolean'
+            `,
+            [allMemberIds],
+          ),
+
+      // Photo la plus récente de chaque signalement
+      allMemberIds.length === 0
+        ? { rows: [] as Array<{ report_id: string; file_name: string; created_at: Date }> }
+        : pool.query<{ report_id: string; file_name: string; created_at: Date }>(
+            `
+              SELECT report_id::TEXT AS report_id, file_name, created_at
+              FROM report_photos
+              WHERE report_id = ANY($1::BIGINT[])
+              ORDER BY created_at DESC
+            `,
+            [allMemberIds],
+          ),
+    ])
+
+    return response.json({
+      radius,
+      groups: groups.rows.map((group) => {
+        const memberIds = new Set(group.member_ids)
+        const groupAnswers = answers.rows.filter((row) => memberIds.has(row.report_id))
+
+        // Additionne les réponses identiques
+        const countByQuestion = (filter: (row: AnswerCountRow) => boolean) => {
+          const counts = new Map<string, AnswerCountRow>()
+
+          for (const row of groupAnswers.filter(filter)) {
+            const key = `${row.question_code}:${row.value}`
+            const current = counts.get(key)
+            counts.set(
+              key,
+              current
+                ? { ...current, answer_count: String(Number(current.answer_count) + 1) }
+                : { ...row, answer_count: '1' },
+            )
+          }
+
+          return [...counts.values()]
+        }
+
+        const photo = photos.rows.find((row) => memberIds.has(row.report_id))
+
+        return {
+          id: group.root_id,
+          latitude: Number(group.latitude),
+          longitude: Number(group.longitude),
+          distanceMeters: Number(group.distance_m),
+          peopleCount: Number(group.people_count),
+          reportCount: Number(group.report_count),
+          averageStress: Number(group.average_stress),
+          lastReportedAt: group.last_reported_at,
+          isMine: group.is_mine,
+          zoneName: group.zone_name,
+          addressLabel: group.address_label,
+          // Ce qui ne va pas, d'après la question principale de la catégorie
+          mainProblem: topAnswer(
+            countByQuestion((row) => row.section === 'category' && row.is_required),
+          ),
+          // Nature du stress la plus citée
+          stressNature: topAnswer(countByQuestion((row) => row.question_code === 'stress_nature')),
+          photoUrl: photo ? photoUrl(photo.file_name) : null,
+        }
+      }),
     })
   } catch (error) {
     next(error)

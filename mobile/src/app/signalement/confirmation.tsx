@@ -63,10 +63,23 @@ export default function ReportConfirmationScreen() {
           </View>
         </View>
 
-        <Text style={styles.title}>Merci pour votre{'\n'}signalement</Text>
-        <Text style={styles.text}>
-          Votre signalement a été envoyé et sera analysé par les équipes municipales.
-        </Text>
+        {report?.joinedPeopleCount ? (
+          // "Moi aussi" : on montre que la personne n'est pas seule
+          <>
+            <Text style={styles.title}>Merci, votre{'\n'}voix compte</Text>
+            <Text style={styles.text}>
+              Votre expérience a été ajoutée. Vous êtes maintenant {report.joinedPeopleCount}{' '}
+              personnes à signaler ce problème.
+            </Text>
+          </>
+        ) : (
+          <>
+            <Text style={styles.title}>Merci pour votre{'\n'}signalement</Text>
+            <Text style={styles.text}>
+              Votre signalement a été envoyé et sera analysé par les équipes municipales.
+            </Text>
+          </>
+        )}
 
         {report && (
           <View style={styles.card}>

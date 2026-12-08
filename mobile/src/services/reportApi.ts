@@ -40,6 +40,8 @@ export type ReportSummary = {
   contextSubtype: ContextSubtype | null
   featureName: string | null
   photoCount: number
+  // Vrai pour un "moi aussi", qui rejoint le signalement de quelqu'un d'autre
+  isJoined: boolean
 }
 
 // Signalement complet, pour l'écran de détail
@@ -109,6 +111,46 @@ export type NewReport = {
     osmId: string | null
   }
   answers: Record<string, AnswerValue>
+  // Rempli seulement pour un "moi aussi"
+  joinedReportId?: string | null
+}
+
+// Un groupe de signalements du même problème, tout près du point choisi.
+// On ne reçoit jamais qui a signalé, seulement des résumés.
+export type NearbyGroup = {
+  id: string
+  latitude: number
+  longitude: number
+  distanceMeters: number
+  peopleCount: number
+  reportCount: number
+  averageStress: number
+  lastReportedAt: string
+  // Vrai si j'ai déjà signalé ce problème (moi ou un de mes "moi aussi")
+  isMine: boolean
+  zoneName: string | null
+  addressLabel: string | null
+  mainProblem: { label: string; count: number } | null
+  stressNature: { label: string; count: number } | null
+  photoUrl: string | null
+}
+
+// Groupes ouverts de la même catégorie à moins de 50 m du point
+export function getNearbyGroups(
+  point: { latitude: number; longitude: number },
+  categoryCode: string,
+  signal?: AbortSignal,
+) {
+  const parameters = new URLSearchParams({
+    latitude: String(point.latitude),
+    longitude: String(point.longitude),
+    category: categoryCode,
+  })
+
+  return apiRequest<{ radius: number; groups: NearbyGroup[] }>(
+    `/api/reports/nearby?${parameters.toString()}`,
+    { signal },
+  )
 }
 
 // Récupère les questions adaptées à la zone et à la catégorie choisies
@@ -127,7 +169,9 @@ export function getReportQuestions(
 
 // Envoie le signalement. Le serveur renvoie son id et sa référence (SIG-2026-0042).
 export function createReport(report: NewReport) {
-  return apiRequest<{ report: { id: string; reference: string; createdAt: string } }>(
+  return apiRequest<{
+    report: { id: string; reference: string; createdAt: string; joinedReportId: string | null }
+  }>(
     '/api/reports',
     {
       method: 'POST',

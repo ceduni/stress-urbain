@@ -40,8 +40,11 @@ export function ReportCard({ report }: { report: ReportSummary }) {
           {formatRelativeDate(report.createdAt)}
         </Text>
 
-        {(report.zoneName || report.photoCount > 0) && (
+        {(report.zoneName || report.photoCount > 0 || report.isJoined) && (
           <View style={styles.metaRow}>
+            {/* "Moi aussi" : j'ai rejoint le signalement de quelqu'un d'autre */}
+            {report.isJoined && <Text style={styles.joinedBadge}>Rejoint</Text>}
+
             {report.zoneName && (
               <Text style={styles.zoneBadge} numberOfLines={1}>
                 {report.zoneName}
@@ -103,6 +106,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginTop: 4,
+  },
+  joinedBadge: {
+    overflow: 'hidden',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: '#FFF3DC',
+    color: '#8A5200',
+    fontFamily: fonts.dmBold,
+    fontSize: 11,
   },
   zoneBadge: {
     flexShrink: 1,
