@@ -28,6 +28,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { LoadingState } from '@/components/LoadingState'
+import { MascotCompanion } from '@/components/mascot/MascotCompanion'
+import {
+  dangerCategories,
+  mascotLines,
+  moodForStress,
+  pick,
+  type MascotLine,
+} from '@/components/mascot/mascotMessages'
 import { StressFace, stressColors } from '@/components/StressFace'
 import { ApiError } from '@/services/authApi'
 import {
@@ -194,6 +202,24 @@ export default function ReportFeelingScreen() {
       .length
 
   const selectedStress = stressLevels.find((item) => item.level === stressLevel) ?? null
+
+  // Ce que dit Noisette. Au début, selon le problème. Ensuite, selon le stress choisi.
+  const categoryCode = selectedCategory?.code ?? ''
+  const mascotLine = useMemo<MascotLine>(() => {
+    if (stressLevel !== null) {
+      return {
+        mood: moodForStress(stressLevel),
+        text: pick(mascotLines.stress[stressLevel] ?? mascotLines.form),
+      }
+    }
+    if (isJoining) {
+      return { mood: 'happy', text: pick(mascotLines.joinForm) }
+    }
+    if (dangerCategories.has(categoryCode)) {
+      return { mood: 'worried', text: pick(mascotLines.categoryDanger) }
+    }
+    return { mood: 'happy', text: pick(mascotLines.form) }
+  }, [stressLevel, isJoining, categoryCode])
 
   // Enregistre une réponse et enlève la question de la liste des oublis
   function setAnswer(code: string, value: AnswerValue) {
@@ -490,6 +516,11 @@ export default function ReportFeelingScreen() {
               />
 
               <Text style={styles.sectionTitle}>Votre ressenti</Text>
+
+              {/* Noisette réagit ici, juste au-dessus du niveau de stress */}
+              <View style={styles.mascot}>
+                <MascotCompanion line={mascotLine} size={52} />
+              </View>
 
               {/* Niveau de stress, avec un visage et une phrase pour chaque niveau */}
               <View
@@ -880,6 +911,11 @@ const styles = StyleSheet.create({
   },
   intro: {
     gap: 10,
+  },
+  mascot: {
+    alignItems: 'flex-end',
+    marginTop: -8,
+    marginBottom: -8,
   },
   joinBanner: {
     gap: 4,

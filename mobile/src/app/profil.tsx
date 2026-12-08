@@ -1,13 +1,15 @@
 // Écran du profil de l'utilisateur connecté, avec ses infos et la déconnexion
 
 import { router } from 'expo-router'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { BottomNavigation } from '@/components/BottomNavigation'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { LoadingState } from '@/components/LoadingState'
+import { MascotCompanion } from '@/components/mascot/MascotCompanion'
+import { mascotLines, pick, type MascotLine } from '@/components/mascot/mascotMessages'
 import { useCurrentUser } from '@/hooks/useCurrentUser'
 import { logout, type AgeGroup } from '@/services/authApi'
 import { cardShadow, colors, fonts } from '@/theme'
@@ -37,13 +39,24 @@ export default function ProfileScreen() {
   )
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
+  // Ce que dit Noisette. Il dit au revoir pendant la déconnexion.
+  const firstName = user?.fullName.split(' ')[0] ?? ''
+  const mascotLine = useMemo<MascotLine>(
+    () =>
+      isLoggingOut
+        ? { mood: 'celebrate', text: pick(mascotLines.goodbye) }
+        : { mood: 'happy', text: pick(mascotLines.profile(firstName)) },
+    [isLoggingOut, firstName],
+  )
+
   // Déconnexion, puis retour à l'écran de connexion
   async function handleLogout() {
     setErrorMessage('')
     setIsLoggingOut(true)
 
     try {
-      await logout()
+      // On laisse une seconde à Noisette pour dire au revoir
+      await Promise.all([logout(), new Promise((resolve) => setTimeout(resolve, 1200))])
 
       // dismissAll vide l'historique pour qu'on ne puisse pas
       // revenir au profil avec le bouton retour après la déconnexion
@@ -107,6 +120,11 @@ export default function ProfileScreen() {
         </View>
 
         {errorMessage !== '' && <ErrorMessage message={errorMessage} />}
+
+        {/* Noisette, juste au-dessus du bouton de déconnexion */}
+        <View style={styles.mascot}>
+          <MascotCompanion line={mascotLine} size={56} />
+        </View>
 
         <Pressable
           accessibilityRole="button"
@@ -225,6 +243,10 @@ const styles = StyleSheet.create({
     fontFamily: fonts.dmBold,
     fontSize: 13,
     textAlign: 'right',
+  },
+  mascot: {
+    alignItems: 'flex-end',
+    marginBottom: -8,
   },
   logoutButton: {
     minHeight: 52,

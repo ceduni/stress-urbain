@@ -3,18 +3,32 @@
 // de faire un autre signalement ou d'ouvrir la carte.
 
 import { router, Stack } from 'expo-router'
-import { Check } from 'lucide-react-native'
 import { useMemo } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { ErrorMessage } from '@/components/ErrorMessage'
+import { MascotCompanion } from '@/components/mascot/MascotCompanion'
+import { mascotLines, pick, type MascotLine } from '@/components/mascot/mascotMessages'
 import { getLastSubmittedReport } from '@/services/reportDraft'
 import { cardShadow, colors, fonts } from '@/theme'
 
 export default function ReportConfirmationScreen() {
   const insets = useSafeAreaInsets()
   const report = useMemo(() => getLastSubmittedReport(), [])
+
+  // Noisette fait la fête
+  const mascotLine = useMemo<MascotLine>(
+    () => ({
+      mood: 'celebrate',
+      text: pick(
+        report?.joinedPeopleCount
+          ? mascotLines.doneJoined(report.joinedPeopleCount)
+          : mascotLines.done,
+      ),
+    }),
+    [report],
+  )
 
   // dismissTo ferme les écrans du signalement et revient à l'accueil
   function goToHome() {
@@ -57,10 +71,9 @@ export default function ReportConfirmationScreen() {
           { paddingBottom: Math.max(insets.bottom, 16) + 20 },
         ]}
       >
-        <View style={styles.iconBackground}>
-          <View style={styles.icon}>
-            <Check size={30} color={colors.orange} strokeWidth={3} />
-          </View>
+        {/* Noisette remplace l'icône de confirmation */}
+        <View style={styles.mascot}>
+          <MascotCompanion line={mascotLine} size={92} bubbleSide="right" />
         </View>
 
         {report?.joinedPeopleCount ? (
@@ -133,6 +146,10 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.background,
   },
+  mascot: {
+    alignSelf: 'center',
+    paddingRight: 30,
+  },
   header: {
     alignItems: 'center',
     paddingBottom: 24,
@@ -156,23 +173,6 @@ const styles = StyleSheet.create({
     gap: 16,
     paddingTop: 28,
     paddingHorizontal: 20,
-  },
-  iconBackground: {
-    width: 74,
-    height: 74,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    borderRadius: 20,
-    backgroundColor: '#E8EEF8',
-  },
-  icon: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 10,
-    backgroundColor: colors.navy,
   },
   title: {
     color: colors.navy,

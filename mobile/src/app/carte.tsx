@@ -7,7 +7,7 @@
 import * as Location from 'expo-location'
 import { router, useFocusEffect } from 'expo-router'
 import { ChevronRight, LocateFixed, SlidersHorizontal, X } from 'lucide-react-native'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ActivityIndicator,
   Modal,
@@ -21,6 +21,8 @@ import MapView, { Marker, type Region } from 'react-native-maps'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { BottomNavigation } from '@/components/BottomNavigation'
+import { MascotCompanion } from '@/components/mascot/MascotCompanion'
+import { mascotLines, pick, type MascotLine } from '@/components/mascot/mascotMessages'
 import { getCategoryIcon } from '@/components/categoryIcons'
 import { ApiError } from '@/services/authApi'
 import {
@@ -292,6 +294,25 @@ export default function MapScreen() {
   const cardBottom = Math.max(insets.bottom, 12) + 96
   const isEmpty = !isLoading && reports.length === 0 && errorMessage === ''
 
+  // Ce que dit Noisette, selon ce qu'on voit sur la carte
+  const selectedIsMine = selectedReport?.isMine
+  const mascotLine = useMemo<MascotLine>(() => {
+    if (selectedIsMine !== undefined) {
+      return selectedIsMine
+        ? { mood: 'happy', text: pick(mascotLines.mapMine) }
+        : { mood: 'curious', text: pick(mascotLines.mapOther) }
+    }
+    if (isEmpty) {
+      return activeFilterCount > 0
+        ? { mood: 'curious', text: pick(mascotLines.mapEmptyFiltered) }
+        : { mood: 'happy', text: pick(mascotLines.mapEmpty) }
+    }
+    if (activeFilterCount > 0) {
+      return { mood: 'happy', text: pick(mascotLines.mapFiltered) }
+    }
+    return { mood: 'happy', text: pick(mascotLines.map) }
+  }, [selectedIsMine, isEmpty, activeFilterCount])
+
   return (
     <View style={styles.screen}>
       <MapView
@@ -430,6 +451,16 @@ export default function MapScreen() {
       >
         <LocateFixed size={22} color={colors.navy} />
       </Pressable>
+
+      {/* Noisette, en bas à gauche, au-dessus de la barre du bas */}
+      {!filtersVisible && (
+        <View
+          style={[styles.mascot, { bottom: cardBottom + (selectedReport ? 150 : 16) }]}
+          pointerEvents="box-none"
+        >
+          <MascotCompanion line={mascotLine} size={50} bubbleSide="right" autoHideMs={7000} />
+        </View>
+      )}
 
       {/* Carte du signalement choisi sur la carte */}
       {selectedReport && (
@@ -810,6 +841,12 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: '#DCE4E9',
+  },
+  mascot: {
+    position: 'absolute',
+    left: 12,
+    right: 84,
+    alignItems: 'flex-start',
   },
   topArea: {
     position: 'absolute',

@@ -16,6 +16,7 @@ Site de suivi du projet, https://github.com/emnagarna/stress-urbain
   2. Confirmer la zone détectée automatiquement.
   3. Choisir le problème. La carte ne montre alors que les signalements utiles.
   4. Si le même problème a déjà été signalé à moins de 50 m, voir un résumé anonyme et le rejoindre avec "Moi aussi".
+- Noisette, un écureuil animé qui accompagne le citoyen pendant le signalement. Il réagit à chaque étape avec une petite phrase, apaise quand le stress est élevé et fait sourire quand on le touche.
 - Formulaire allégé, avec la photo en haut, les questions sur le problème, puis le niveau de stress (échelle de visages) et la nature du stress. Pour un "Moi aussi", seules les questions sur le ressenti sont posées.
 - Numéro de référence donné à chaque signalement envoyé.
 - Accueil avec les compteurs (envoyés, en cours, résolus) et les derniers signalements.

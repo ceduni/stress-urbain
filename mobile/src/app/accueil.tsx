@@ -3,13 +3,15 @@
 // et les 3 derniers signalements de la personne.
 
 import { router, useFocusEffect } from 'expo-router'
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { BottomNavigation } from '@/components/BottomNavigation'
 import { LoadingState } from '@/components/LoadingState'
 import { ReportCard } from '@/components/ReportCard'
+import { MascotCompanion } from '@/components/mascot/MascotCompanion'
+import { mascotLines, pick, type MascotLine } from '@/components/mascot/mascotMessages'
 import { useCurrentUser } from '@/hooks/useCurrentUser'
 import { getMyReports, type ReportSummary } from '@/services/reportApi'
 import { colors, fonts } from '@/theme'
@@ -85,6 +87,16 @@ export default function HomeScreen() {
     }, []),
   )
 
+  // Ce que dit Noisette sur l'accueil, avec le prénom et les compteurs
+  const firstName = user?.fullName.split(' ')[0] ?? ''
+  const mascotLine = useMemo<MascotLine>(
+    () => ({
+      mood: 'happy',
+      text: pick(mascotLines.home(firstName, counts)),
+    }),
+    [firstName, counts],
+  )
+
   // Les trois compteurs, avec la couleur de leur pastille
   const statistics = [
     { label: 'Envoyés', value: counts.total, color: colors.navy },
@@ -127,6 +139,13 @@ export default function HomeScreen() {
             <Text style={styles.avatarEmoji}>😊</Text>
           </View>
         </View>
+
+        {/* Noisette, l'écureuil qui accompagne la personne */}
+        {!isLoadingReports && (
+          <View style={styles.mascot}>
+            <MascotCompanion line={mascotLine} size={60} />
+          </View>
+        )}
 
         {/* Carte Nouveau signalement */}
         <Pressable
@@ -320,6 +339,11 @@ const styles = StyleSheet.create({
   },
 
   // Compteurs
+  mascot: {
+    alignItems: 'flex-end',
+    marginTop: -6,
+    marginBottom: -10,
+  },
   statistics: {
     flexDirection: 'row',
     paddingVertical: 16,

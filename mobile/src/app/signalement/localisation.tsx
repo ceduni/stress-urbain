@@ -32,7 +32,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react-native'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Image,
@@ -50,6 +50,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { getCategoryIcon } from '@/components/categoryIcons'
 import { ErrorMessage } from '@/components/ErrorMessage'
+import { MascotCompanion } from '@/components/mascot/MascotCompanion'
+import { mascotLines, pick, type MascotLine } from '@/components/mascot/mascotMessages'
 import { ReportBubble } from '@/components/ReportBubble'
 import { StressFace } from '@/components/StressFace'
 import { searchAddresses, type AddressSuggestion } from '@/services/addressApi'
@@ -553,6 +555,22 @@ export default function ReportPlaceScreen() {
   /*  Affichage                                                               */
   /* ------------------------------------------------------------------------ */
 
+  // Ce que dit Noisette, l'écureuil, selon l'étape
+  const firstGroupPeople = (selectedGroup ?? nearbyGroups[0])?.peopleCount ?? 0
+  const mascotLine = useMemo<MascotLine>(() => {
+    if (step === 'zone') {
+      return { mood: 'curious', text: pick(mascotLines.zone) }
+    }
+    if (step === 'category') {
+      const zoneLines = chosenContext ? mascotLines.zoneByCode[chosenContext.zoneCode] : undefined
+      return { mood: 'curious', text: pick(zoneLines ?? mascotLines.category) }
+    }
+    if (step === 'similar' && firstGroupPeople > 0) {
+      return { mood: 'happy', text: pick(mascotLines.similar(firstGroupPeople)) }
+    }
+    return { mood: 'happy', text: pick(mascotLines.place) }
+  }, [step, chosenContext, firstGroupPeople])
+
   const canMovePin = step === 'place' || step === 'zone'
   const showRadius = location !== null && (step === 'category' || step === 'similar')
   const placeLabel =
@@ -665,6 +683,11 @@ export default function ReportPlaceScreen() {
         </View>
 
         <View style={styles.roundButtonSpacer} />
+      </View>
+
+      {/* Noisette, en haut à droite, par-dessus la carte */}
+      <View style={[styles.mascot, { top: insets.top + 58 }]} pointerEvents="box-none">
+        <MascotCompanion line={mascotLine} size={58} autoHideMs={7000} />
       </View>
 
       {/* Panneau du bas, qui change à chaque étape */}
@@ -1249,6 +1272,13 @@ const styles = StyleSheet.create({
   },
   flexOne: {
     flex: 1,
+  },
+
+  mascot: {
+    position: 'absolute',
+    left: 16,
+    right: 12,
+    alignItems: 'flex-end',
   },
 
   // Barre du haut
