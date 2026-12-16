@@ -60,6 +60,12 @@ export const mascotLines = {
       ? [`Tu n’es pas seul, ${people} personnes ont vu la même chose !`]
       : ['Quelqu’un a déjà remarqué un problème ici. C’est le même ?'],
 
+  // Problèmes déjà signalés autour du point, avant de choisir la catégorie
+  placeGroups: (count: number) =>
+    count > 1
+      ? [`Regarde, ${count} problèmes ont déjà été signalés ici. Touche une bulle !`]
+      : ['Quelqu’un a déjà signalé un problème ici. Touche la bulle pour voir.'],
+
   // Formulaire d'un nouveau signalement
   form: [
     'Une photo aide beaucoup, si tu peux.',

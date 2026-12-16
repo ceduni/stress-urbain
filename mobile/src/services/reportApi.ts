@@ -119,6 +119,8 @@ export type NewReport = {
 // On ne reçoit jamais qui a signalé, seulement des résumés.
 export type NearbyGroup = {
   id: string
+  categoryCode: string
+  categoryName: string
   latitude: number
   longitude: number
   distanceMeters: number
@@ -135,17 +137,20 @@ export type NearbyGroup = {
   photoUrl: string | null
 }
 
-// Groupes ouverts de la même catégorie à moins de 50 m du point
+// Groupes ouverts à moins de 50 m du point. Avec une catégorie, seulement
+// celle-là. Sans catégorie (null), tous les problèmes autour du point.
 export function getNearbyGroups(
   point: { latitude: number; longitude: number },
-  categoryCode: string,
+  categoryCode: string | null,
   signal?: AbortSignal,
 ) {
   const parameters = new URLSearchParams({
     latitude: String(point.latitude),
     longitude: String(point.longitude),
-    category: categoryCode,
   })
+  if (categoryCode) {
+    parameters.set('category', categoryCode)
+  }
 
   return apiRequest<{ radius: number; groups: NearbyGroup[] }>(
     `/api/reports/nearby?${parameters.toString()}`,

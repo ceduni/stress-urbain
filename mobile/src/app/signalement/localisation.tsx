@@ -2,7 +2,8 @@
 // La carte reste toujours visible, et le panneau du bas change à chaque étape.
 //   Lieu       chercher une adresse, utiliser sa position ou toucher la carte
 //   Zone       confirmer la zone détectée autour du point (école, parc...)
-//   Problème   choisir la catégorie du problème
+//   Problème   la carte montre déjà les problèmes signalés tout près. On peut
+//              toucher une bulle pour la rejoindre ("moi aussi"), ou choisir une catégorie
 //   Proches    si le même problème a déjà été signalé tout près, la personne peut
 //              le rejoindre ("moi aussi") au lieu d'en créer un nouveau
 // À chaque étape, la carte ne garde que les signalements utiles. Ensuite on passe
@@ -188,6 +189,9 @@ export default function ReportPlaceScreen() {
   const [categoriesError, setCategoriesError] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<ProblemCategory | null>(null)
 
+  // Tous les problèmes déjà signalés autour du point, toutes catégories
+  const [placeGroups, setPlaceGroups] = useState<NearbyGroup[]>([])
+
   // Étape Proches
   const [nearbyGroups, setNearbyGroups] = useState<NearbyGroup[]>([])
   const [isLoadingNearby, setIsLoadingNearby] = useState(false)
@@ -208,7 +212,10 @@ export default function ReportPlaceScreen() {
     ? transportSubtype
     : (chosenContext?.contextSubtype ?? '')
 
-  const selectedGroup = nearbyGroups.find((group) => group.id === selectedGroupId) ?? null
+  // Les bulles touchables : tous les problèmes autour à l'étape Problème,
+  // seulement ceux de la catégorie choisie à l'étape Proches
+  const shownGroups = step === 'similar' ? nearbyGroups : placeGroups
+  const selectedGroup = shownGroups.find((group) => group.id === selectedGroupId) ?? null
 
   /* ------------------------------------------------------------------------ */
   /*  Signalements autour, affichés sur la carte                              */
@@ -240,12 +247,9 @@ export default function ReportPlaceScreen() {
     }
   }, [])
 
-  // Bulles affichées selon l'étape. Au début, tous les problèmes autour.
-  // Après le choix de la zone, seulement ceux de cette zone.
-  const visibleAreaReports =
-    step === 'category' && chosenContext
-      ? areaReports.filter((report) => report.zoneCode === chosenContext.zoneCode)
-      : areaReports
+  // Au début, tous les problèmes visibles sur la carte. Une fois le point choisi,
+  // ce sont les groupes proches qui sont affichés (voir plus bas).
+  const visibleAreaReports = areaReports
 
   /* ------------------------------------------------------------------------ */
   /*  Étape Lieu                                                              */
@@ -309,8 +313,12 @@ export default function ReportPlaceScreen() {
     setTransportSubtype('')
     setSelectedCategory(null)
     setNearbyGroups([])
+    setPlaceGroups([])
     setSelectedGroupId(null)
     setStep('zone')
+
+    // En même temps que les zones, on charge les problèmes déjà signalés autour
+    void loadPlaceGroups(newLocation)
 
     mapReference.current?.animateToRegion(
       { latitude: newLocation.latitude, longitude: newLocation.longitude, ...closeZoom },
@@ -343,6 +351,16 @@ export default function ReportPlaceScreen() {
       setShowManualZones(true)
     } finally {
       setIsDetecting(false)
+    }
+  }
+
+  async function loadPlaceGroups(point: SelectedLocation) {
+    try {
+      const result = await getNearbyGroups(point, null)
+      setPlaceGroups(result.groups)
+    } catch (error) {
+      // Sans ces bulles, on peut quand même signaler normalement
+      handleSessionError(error)
     }
   }
 
@@ -520,6 +538,19 @@ export default function ReportPlaceScreen() {
   /*  Vers le formulaire                                                      */
   /* ------------------------------------------------------------------------ */
 
+  // Catégorie d'un groupe touché sur la carte. On reprend celle de la liste de la
+  // zone si elle y est, sinon on la reconstruit à partir du groupe.
+  function categoryOfGroup(group: NearbyGroup): ProblemCategory {
+    return (
+      categories.find((category) => category.code === group.categoryCode) ?? {
+        code: group.categoryCode,
+        name: group.categoryName,
+        description: '',
+        displayOrder: 0,
+      }
+    )
+  }
+
   // On range les choix dans le brouillon, puis on ouvre le formulaire.
   // joinedGroup vide = nouveau signalement, rempli = "moi aussi".
   function goToForm(category: ProblemCategory, joinedGroup: NearbyGroup | null) {
@@ -557,9 +588,17 @@ export default function ReportPlaceScreen() {
 
   // Ce que dit Noisette, l'écureuil, selon l'étape
   const firstGroupPeople = (selectedGroup ?? nearbyGroups[0])?.peopleCount ?? 0
+  const placeCount = placeGroups.length
+  const selectedPeople = selectedGroup?.peopleCount ?? 0
   const mascotLine = useMemo<MascotLine>(() => {
     if (step === 'zone') {
       return { mood: 'curious', text: pick(mascotLines.zone) }
+    }
+    if (step === 'category' && selectedPeople > 0) {
+      return { mood: 'happy', text: pick(mascotLines.similar(selectedPeople)) }
+    }
+    if (step === 'category' && placeCount > 0) {
+      return { mood: 'happy', text: pick(mascotLines.placeGroups(placeCount)) }
     }
     if (step === 'category') {
       const zoneLines = chosenContext ? mascotLines.zoneByCode[chosenContext.zoneCode] : undefined
@@ -569,10 +608,10 @@ export default function ReportPlaceScreen() {
       return { mood: 'happy', text: pick(mascotLines.similar(firstGroupPeople)) }
     }
     return { mood: 'happy', text: pick(mascotLines.place) }
-  }, [step, chosenContext, firstGroupPeople])
+  }, [step, chosenContext, firstGroupPeople, placeCount, selectedPeople])
 
   const canMovePin = step === 'place' || step === 'zone'
-  const showRadius = location !== null && (step === 'category' || step === 'similar')
+  const showRadius = location !== null && step !== 'place'
   const placeLabel =
     location?.addressLabel ??
     (location?.source === 'geolocation' ? 'Votre position' : 'Point choisi sur la carte')
@@ -624,27 +663,30 @@ export default function ReportPlaceScreen() {
         )}
 
         {/* Signalements autour, puis seulement les groupes proches à la dernière étape */}
-        {step === 'similar'
-          ? selectedCategory &&
-            nearbyGroups.map((group) => (
-              <ReportBubble
-                key={`group-${group.id}`}
-                latitude={group.latitude}
-                longitude={group.longitude}
-                categoryCode={selectedCategory.code}
-                isMine={group.isMine}
-                isSelected={group.id === selectedGroupId}
-                count={group.peopleCount}
-                onPress={() => setSelectedGroupId(group.id)}
-              />
-            ))
-          : visibleAreaReports.map((report) => (
+        {step === 'place'
+          ? visibleAreaReports.map((report) => (
               <ReportBubble
                 key={`report-${report.id}`}
                 latitude={report.latitude}
                 longitude={report.longitude}
                 categoryCode={report.categoryCode}
                 isMine={report.isMine}
+              />
+            ))
+          : // Dès que le point est choisi : les problèmes à moins de 50 m, groupés.
+            // On peut les toucher à partir de l'étape Problème.
+            shownGroups.map((group) => (
+              <ReportBubble
+                key={`group-${group.id}`}
+                latitude={group.latitude}
+                longitude={group.longitude}
+                categoryCode={group.categoryCode}
+                isMine={group.isMine}
+                isSelected={group.id === selectedGroupId}
+                count={group.peopleCount}
+                onPress={
+                  step === 'zone' ? undefined : () => setSelectedGroupId(group.id)
+                }
               />
             ))}
 
@@ -863,12 +905,39 @@ export default function ReportPlaceScreen() {
             )}
 
             {/* ---------- Problème ---------- */}
-            {step === 'category' && chosenContext && (
+            {step === 'category' && chosenContext && selectedGroup && (
               <>
                 <PlaceLine
                   label={`${placeLabel}, ${chosenContext.zoneName}`}
                   onEdit={() => setStep('zone')}
                 />
+                <GroupSummary
+                  group={selectedGroup}
+                  onJoin={() => goToForm(categoryOfGroup(selectedGroup), selectedGroup)}
+                  onDecline={() => setSelectedGroupId(null)}
+                />
+              </>
+            )}
+
+            {step === 'category' && chosenContext && !selectedGroup && (
+              <>
+                <PlaceLine
+                  label={`${placeLabel}, ${chosenContext.zoneName}`}
+                  onEdit={() => setStep('zone')}
+                />
+
+                {placeGroups.length > 0 && (
+                  <View style={styles.aroundNotice}>
+                    <Users size={16} color={ui.accentText} />
+                    <Text style={styles.aroundNoticeText}>
+                      {placeGroups.length > 1
+                        ? `${placeGroups.length} problèmes déjà signalés ici.`
+                        : 'Un problème déjà signalé ici.'}{' '}
+                      Touchez une bulle sur la carte pour le voir.
+                    </Text>
+                  </View>
+                )}
+
                 <Text style={styles.title}>Qu’est-ce qui vous a dérangé ?</Text>
 
                 {needsTransportChoice && (
@@ -951,7 +1020,6 @@ export default function ReportPlaceScreen() {
                 {selectedGroup ? (
                   <GroupSummary
                     group={selectedGroup}
-                    category={selectedCategory}
                     onJoin={() => goToForm(selectedCategory, selectedGroup)}
                     onDecline={() => setSelectedGroupId(null)}
                   />
@@ -973,7 +1041,6 @@ export default function ReportPlaceScreen() {
                       <GroupCard
                         key={group.id}
                         group={group}
-                        category={selectedCategory}
                         onPress={() => setSelectedGroupId(group.id)}
                       />
                     ))}
@@ -1098,16 +1165,8 @@ function ChoiceCard({ Icon, title, details, highlight = false, onPress }: Choice
 }
 
 // Un groupe proche dans la liste : nombre de personnes, distance, date
-function GroupCard({
-  group,
-  category,
-  onPress,
-}: {
-  group: NearbyGroup
-  category: ProblemCategory
-  onPress: () => void
-}) {
-  const Icon = getCategoryIcon(category.code)
+function GroupCard({ group, onPress }: { group: NearbyGroup; onPress: () => void }) {
+  const Icon = getCategoryIcon(group.categoryCode)
 
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={styles.choiceCard}>
@@ -1121,7 +1180,7 @@ function GroupCard({
       </View>
       <View style={styles.choiceText}>
         <Text style={styles.choiceTitle}>
-          {category.name},{' '}
+          {group.categoryName},{' '}
           {group.peopleCount > 1 ? `${group.peopleCount} personnes` : '1 personne'}
         </Text>
         <Text style={styles.choiceDetails}>
@@ -1136,16 +1195,14 @@ function GroupCard({
 // Résumé d'un groupe, sans jamais dire qui a signalé, puis le choix "moi aussi"
 function GroupSummary({
   group,
-  category,
   onJoin,
   onDecline,
 }: {
   group: NearbyGroup
-  category: ProblemCategory
   onJoin: () => void
   onDecline: () => void
 }) {
-  const Icon = getCategoryIcon(category.code)
+  const Icon = getCategoryIcon(group.categoryCode)
   const roundedStress = Math.min(5, Math.max(1, Math.round(group.averageStress)))
   const averageText = group.averageStress.toLocaleString('fr-CA', { maximumFractionDigits: 1 })
 
@@ -1156,7 +1213,7 @@ function GroupSummary({
           <Icon size={22} color={colors.white} />
         </View>
         <View style={styles.choiceText}>
-          <Text style={styles.summaryTitle}>{category.name}</Text>
+          <Text style={styles.summaryTitle}>{group.categoryName}</Text>
           <View style={styles.inlineRow}>
             <Users size={14} color={ui.muted} />
             <Text style={styles.choiceDetails}>
@@ -1582,6 +1639,24 @@ const styles = StyleSheet.create({
     color: '#2F5DA8',
     fontFamily: fonts.dmBold,
     fontSize: 14,
+  },
+
+  // Problèmes déjà signalés autour du point
+  aroundNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: '#FFF3DC',
+  },
+  aroundNoticeText: {
+    flex: 1,
+    color: '#8A5200',
+    fontFamily: fonts.dmBold,
+    fontSize: 13.5,
+    lineHeight: 18,
   },
 
   // Rappel du lieu

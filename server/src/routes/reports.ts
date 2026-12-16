@@ -1055,12 +1055,15 @@ const groupMergeDistanceMeters = 25
 const nearbyQuerySchema = z.object({
   latitude: z.coerce.number().min(-90).max(90),
   longitude: z.coerce.number().min(-180).max(180),
-  category: z.string().regex(/^[a-z_]{2,80}$/),
+  // Sans catégorie, on renvoie les problèmes de toutes les catégories autour du point
+  category: z.string().regex(/^[a-z_]{2,80}$/).optional(),
   radius: z.coerce.number().int().min(10).max(200).optional().default(50),
 })
 
 type NearbyGroupRow = {
   root_id: string
+  category_code: string
+  category_name: string
   member_ids: string[]
   latitude: number
   longitude: number
@@ -1101,7 +1104,8 @@ function topAnswer(rows: AnswerCountRow[]) {
 }
 
 // GET /api/reports/nearby?latitude=...&longitude=...&category=...
-// Groupes de signalements encore ouverts, de la même catégorie, près du point.
+// Groupes de signalements encore ouverts près du point. Avec category, seulement
+// cette catégorie. Sans category, toutes les catégories, chacune dans ses groupes.
 // On ne renvoie jamais qui a signalé, seulement des résumés.
 reportsRouter.get('/nearby', async (request, response, next) => {
   try {
@@ -1121,25 +1125,28 @@ reportsRouter.get('/nearby', async (request, response, next) => {
 
         -- Premiers signalements ouverts de cette catégorie, assez près du point
         roots AS (
-          SELECT report.id, report.location, report.created_at
+          SELECT report.id, report.location, report.created_at, report.category_code
           FROM reports AS report, point
           WHERE report.joined_report_id IS NULL
-            AND report.category_code = $3
+            AND ($3::TEXT IS NULL OR report.category_code = $3)
             AND report.status IN ('new', 'in_progress')
             AND ST_DWithin(report.location, point.location, $4)
         ),
 
         -- Réunit les premiers signalements très proches (distance en mètres, projection MTM 8)
+        -- Chaque catégorie est regroupée à part : un trottoir et un lampadaire
+        -- au même endroit restent deux bulles différentes
         clusters AS (
           SELECT
             id,
             location,
             created_at,
-            ST_ClusterDBSCAN(
+            category_code,
+            category_code || ':' || ST_ClusterDBSCAN(
               ST_Transform(location::GEOMETRY, 32188),
               eps := $5,
               minpoints := 1
-            ) OVER () AS cluster
+            ) OVER (PARTITION BY category_code) AS cluster
           FROM roots
         ),
 
@@ -1154,13 +1161,15 @@ reportsRouter.get('/nearby', async (request, response, next) => {
 
         -- Le plus ancien premier signalement donne la position et l'id du groupe
         group_roots AS (
-          SELECT DISTINCT ON (cluster) cluster, id, location
+          SELECT DISTINCT ON (cluster) cluster, id, location, category_code
           FROM clusters
           ORDER BY cluster, created_at
         )
 
         SELECT
           group_roots.id AS root_id,
+          group_roots.category_code,
+          category.name AS category_name,
           ARRAY_AGG(members.id::TEXT) AS member_ids,
           ST_Y(group_roots.location::GEOMETRY) AS latitude,
           ST_X(group_roots.location::GEOMETRY) AS longitude,
@@ -1181,11 +1190,12 @@ reportsRouter.get('/nearby', async (request, response, next) => {
 
         FROM members
         JOIN group_roots ON group_roots.cluster = members.cluster
+        JOIN problem_categories AS category ON category.code = group_roots.category_code
         CROSS JOIN point
-        GROUP BY group_roots.id, group_roots.location, point.location
+        GROUP BY group_roots.id, group_roots.location, group_roots.category_code, category.name, point.location
         ORDER BY distance_m
       `,
-      [latitude, longitude, category, radius, groupMergeDistanceMeters, request.session.userId],
+      [latitude, longitude, category ?? null, radius, groupMergeDistanceMeters, request.session.userId],
     )
 
     const allMemberIds = groups.rows.flatMap((group) => group.member_ids)
@@ -1263,6 +1273,8 @@ reportsRouter.get('/nearby', async (request, response, next) => {
 
         return {
           id: group.root_id,
+          categoryCode: group.category_code,
+          categoryName: group.category_name,
           latitude: Number(group.latitude),
           longitude: Number(group.longitude),
           distanceMeters: Number(group.distance_m),
