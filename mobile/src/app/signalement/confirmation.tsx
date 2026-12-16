@@ -73,7 +73,7 @@ export default function ReportConfirmationScreen() {
       >
         {/* Noisette remplace l'icône de confirmation */}
         <View style={styles.mascot}>
-          <MascotCompanion line={mascotLine} size={116} bubbleSide="right" />
+          <MascotCompanion line={mascotLine} size={88} bubbleSide="right" />
         </View>
 
         {report?.joinedPeopleCount ? (
@@ -222,21 +222,21 @@ const styles = StyleSheet.create({
     color: '#E89A00',
   },
   notice: {
-    gap: 4,
-    padding: 14,
+    gap: 6,
+    padding: 16,
     borderRadius: 16,
     backgroundColor: '#E8F1FC',
   },
   noticeTitle: {
     color: colors.navy,
     fontFamily: fonts.dmBold,
-    fontSize: 13,
+    fontSize: 16.5,
   },
   noticeText: {
     color: '#2F5DA8',
     fontFamily: fonts.dmRegular,
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 14.5,
+    lineHeight: 21,
   },
   primaryButton: {
     minHeight: 56,
