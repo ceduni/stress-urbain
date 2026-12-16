@@ -1,7 +1,7 @@
 // Écran de bienvenue, le premier écran de l'application
 
 import { router } from 'expo-router'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import {
@@ -15,7 +15,7 @@ import {
   Traverse as TraverseIcon,
   Voirie as VoirieIcon,
 } from '@/assets/icons'
-import { cardShadow, colors, fonts } from '@/theme'
+import { colors, fonts } from '@/theme'
 
 const reportExamples = [
   { label: 'Traverse non sécurisée', Icon: TraverseIcon },
@@ -26,10 +26,18 @@ const reportExamples = [
 
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets()
+  // Sur les petits écrans (iPhone SE par exemple), les exemples sont un peu plus petits
+  const isSmallScreen = useWindowDimensions().height < 760
 
   return (
     <View style={styles.screen}>
-      <View style={[styles.hero, { paddingTop: insets.top + 24 }]}>
+      <View
+        style={[
+          styles.hero,
+          { paddingTop: insets.top + (isSmallScreen ? 12 : 24) },
+          isSmallScreen && styles.heroSmall,
+        ]}
+      >
         <CercleDecoratif style={styles.decorativeCircle} />
 
         <View style={styles.logoBackground}>
@@ -48,19 +56,35 @@ export default function WelcomeScreen() {
       </View>
 
       <View style={styles.reportSection}>
-        <Text style={styles.sectionLabel}>QUE SOUHAITEZ-VOUS SIGNALER ?</Text>
+        {/* Exemples seulement, pas des boutons : pas de cadre ni d'ombre */}
+        <Text style={[styles.sectionLabel, isSmallScreen && styles.sectionLabelSmall]}>
+          CE QUE VOUS POUVEZ SIGNALER
+        </Text>
 
-        <View style={styles.reportGrid}>
+        <View
+          style={[styles.reportGrid, isSmallScreen && styles.reportGridSmall]}
+          accessibilityRole="list"
+        >
           {reportExamples.map(({ label, Icon }) => (
-            <View style={styles.reportCard} key={label}>
-              <View style={styles.reportIconBackground}>
-                <Icon width={28} height={28} />
+            <View style={styles.reportExample} key={label}>
+              <View
+                style={[
+                  styles.reportIconBackground,
+                  isSmallScreen && styles.reportIconBackgroundSmall,
+                ]}
+              >
+                <Icon width={isSmallScreen ? 30 : 40} height={isSmallScreen ? 30 : 40} />
               </View>
 
               <Text style={styles.reportLabel}>{label}</Text>
             </View>
           ))}
         </View>
+
+        {/* Pas assez de place sur les petits écrans pour cette ligne */}
+        {!isSmallScreen && (
+          <Text style={styles.moreExamples}>et bien d’autres problèmes du quotidien</Text>
+        )}
       </View>
 
       <View
@@ -115,14 +139,17 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: colors.orange,
   },
+  heroSmall: {
+    paddingBottom: 40,
+  },
   decorativeCircle: {
     position: 'absolute',
     top: -9,
     right: -14,
   },
   logoBackground: {
-    width: 50,
-    height: 50,
+    width: 58,
+    height: 58,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 15,
@@ -132,15 +159,15 @@ const styles = StyleSheet.create({
     marginTop: 6,
     color: colors.navy,
     fontFamily: fonts.balooExtraBold,
-    fontSize: 18,
-    lineHeight: 28,
+    fontSize: 24,
+    lineHeight: 34,
   },
   appSubtitle: {
     color: '#4F575E',
     fontFamily: fonts.dmMedium,
-    fontSize: 10,
-    letterSpacing: 1.2,
-    lineHeight: 18,
+    fontSize: 12,
+    letterSpacing: 1.4,
+    lineHeight: 20,
   },
   citySilhouette: {
     position: 'absolute',
@@ -157,45 +184,56 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
   },
   sectionLabel: {
-    marginBottom: 19,
+    marginBottom: 24,
     color: colors.sectionLabel,
     fontFamily: fonts.dmBold,
-    fontSize: 10.5,
+    fontSize: 12,
     letterSpacing: 1.05,
     textAlign: 'center',
+  },
+  sectionLabelSmall: {
+    marginBottom: 12,
+  },
+  reportGridSmall: {
+    rowGap: 14,
+  },
+  reportIconBackgroundSmall: {
+    width: 54,
+    height: 54,
+    borderRadius: 16,
   },
   reportGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    rowGap: 20,
+    rowGap: 28,
   },
-  reportCard: {
+  reportExample: {
     width: '47%',
-    height: 120,
     alignItems: 'center',
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    borderRadius: 18,
-    backgroundColor: colors.white,
-    ...cardShadow,
   },
   reportIconBackground: {
-    width: 50,
-    height: 50,
+    width: 72,
+    height: 72,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 13,
-    borderRadius: 14,
+    borderRadius: 20,
     backgroundColor: colors.iconBackground,
   },
   reportLabel: {
-    marginTop: 17,
+    marginTop: 10,
     paddingHorizontal: 5,
     color: colors.text,
     fontFamily: fonts.balooSemiBold,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 15,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  moreExamples: {
+    marginTop: 26,
+    color: colors.muted,
+    fontFamily: fonts.dmMedium,
+    fontSize: 13.5,
     textAlign: 'center',
   },
 
@@ -225,8 +263,8 @@ const styles = StyleSheet.create({
     marginLeft: 14,
     color: '#9EADC9',
     fontFamily: fonts.dmRegular,
-    fontSize: 13.5,
-    lineHeight: 21,
+    fontSize: 16,
+    lineHeight: 24,
   },
   launchFooter: {
     flexDirection: 'row',
