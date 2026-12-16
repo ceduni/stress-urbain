@@ -12,6 +12,7 @@ import {
 import { AuthLayout } from '@/components/AuthLayout'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { FormField } from '@/components/FormField'
+import { AuthMascot, authMascotLine, type AuthField } from '@/components/mascot/AuthMascot'
 import { PrimaryButton } from '@/components/PrimaryButton'
 import { TextLinkRow } from '@/components/TextLinkRow'
 import { ApiError, register, type AgeGroup } from '@/services/authApi'
@@ -33,6 +34,8 @@ export default function CreateAccountScreen() {
   const [selectedAge, setSelectedAge] = useState<AgeGroup | ''>('')
 
   const [errorMessage, setErrorMessage] = useState('')
+  // Champ en cours de saisie, pour que Noisette réagisse
+  const [focusedField, setFocusedField] = useState<AuthField>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   // Appelée par le bouton Créer mon compte. On vérifie les champs ici d'abord,
@@ -88,11 +91,14 @@ export default function CreateAccountScreen() {
     }
   }
 
+  const mascotLine = authMascotLine('register', focusedField, errorMessage !== '')
+
   return (
     <AuthLayout
       title={'Créez votre\ncompte.'}
       subtitle="Rejoignez la communauté CivAlert"
       onBack={() => router.replace('/acces')}
+      mascot={<AuthMascot text={mascotLine.text} mood={mascotLine.mood} />}
     >
       <FormField
         label="Nom complet"
@@ -104,6 +110,8 @@ export default function CreateAccountScreen() {
         textContentType="name"
         maxLength={120}
         returnKeyType="next"
+        onFocus={() => setFocusedField('name')}
+        onBlur={() => setFocusedField(null)}
       />
 
       <FormField
@@ -119,6 +127,8 @@ export default function CreateAccountScreen() {
         autoCorrect={false}
         maxLength={254}
         returnKeyType="next"
+        onFocus={() => setFocusedField('email')}
+        onBlur={() => setFocusedField(null)}
       />
 
       <FormField
@@ -132,6 +142,8 @@ export default function CreateAccountScreen() {
         secureTextEntry
         autoCapitalize="none"
         maxLength={72}
+        onFocus={() => setFocusedField('password')}
+        onBlur={() => setFocusedField(null)}
       />
 
       <View style={styles.ageField}>

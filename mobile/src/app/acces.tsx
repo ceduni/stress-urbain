@@ -7,9 +7,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import {
   Connexion as ConnexionIcon,
   Inscription as InscriptionIcon,
-  RepereBienvenue,
 } from '@/assets/icons'
 import { BackButton } from '@/components/BackButton'
+import { AuthMascot } from '@/components/mascot/AuthMascot'
 import { colors, fonts } from '@/theme'
 
 export default function AccessScreen() {
@@ -26,9 +26,8 @@ export default function AccessScreen() {
         <View style={styles.backAccent} />
 
         <View style={styles.welcomeContent}>
-          <View style={styles.logo}>
-            <RepereBienvenue accessibilityLabel="Logo CivAlert" />
-          </View>
+          {/* Noisette accueille la personne, à la place de l'ancien logo */}
+          <AuthMascot text="Salut ! Moi, c’est Noisette. On commence ?" mood="happy" size={72} />
 
           <Text style={styles.title}>Bienvenue sur{'\n'}CivAlert</Text>
 
@@ -102,18 +101,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingBottom: 30,
   },
-  logo: {
-    width: 84,
-    height: 88,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2.5,
-    borderColor: '#876640',
-    borderRadius: 26,
-    backgroundColor: '#303340',
-  },
   title: {
-    marginTop: 28,
+    marginTop: 18,
     color: colors.white,
     fontFamily: fonts.balooExtraBold,
     fontSize: 34,

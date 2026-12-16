@@ -11,6 +11,7 @@ import {
 import { AuthLayout } from '@/components/AuthLayout'
 import { ErrorMessage } from '@/components/ErrorMessage'
 import { FormField } from '@/components/FormField'
+import { AuthMascot, authMascotLine, type AuthField } from '@/components/mascot/AuthMascot'
 import { PrimaryButton } from '@/components/PrimaryButton'
 import { TextLinkRow } from '@/components/TextLinkRow'
 import { ApiError, login } from '@/services/authApi'
@@ -23,6 +24,8 @@ export default function LoginScreen() {
   // États utilisés pour afficher une erreur
   // et empêcher plusieurs envois simultanés
   const [errorMessage, setErrorMessage] = useState('')
+  // Champ en cours de saisie, pour que Noisette réagisse
+  const [focusedField, setFocusedField] = useState<AuthField>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   // Appelée par le bouton Se connecter. On vérifie que les champs sont remplis,
@@ -58,11 +61,14 @@ export default function LoginScreen() {
     }
   }
 
+  const mascotLine = authMascotLine('login', focusedField, errorMessage !== '')
+
   return (
     <AuthLayout
       title={'Bon retour\nparmi nous.'}
       subtitle="Connectez-vous pour continuer"
       onBack={() => router.replace('/acces')}
+      mascot={<AuthMascot text={mascotLine.text} mood={mascotLine.mood} />}
     >
       <FormField
         label="Adresse e-mail"
@@ -77,6 +83,8 @@ export default function LoginScreen() {
         autoCorrect={false}
         maxLength={254}
         returnKeyType="next"
+        onFocus={() => setFocusedField('email')}
+        onBlur={() => setFocusedField(null)}
       />
 
       <FormField
@@ -91,6 +99,8 @@ export default function LoginScreen() {
         autoCapitalize="none"
         returnKeyType="go"
         onSubmitEditing={handleSubmit}
+        onFocus={() => setFocusedField('password')}
+        onBlur={() => setFocusedField(null)}
       />
 
       {/* Fonctionnalité prévue, mais pas encore implémentée */}

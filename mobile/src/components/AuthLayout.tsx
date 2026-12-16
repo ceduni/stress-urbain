@@ -17,11 +17,13 @@ type Props = {
   subtitle: string
   onBack: () => void
   children: ReactNode
+  // Noisette, affichée à droite de l'en-tête, assise sur le panneau
+  mascot?: ReactNode
 }
 
 // Mise en page commune aux écrans Créer un compte et Se connecter.
 // En-tête bleu foncé, puis panneau clair qui défile au-dessus du clavier.
-export function AuthLayout({ title, subtitle, onBack, children }: Props) {
+export function AuthLayout({ title, subtitle, onBack, children, mascot }: Props) {
   const insets = useSafeAreaInsets()
 
   return (
@@ -40,7 +42,14 @@ export function AuthLayout({ title, subtitle, onBack, children }: Props) {
           <View style={styles.accent} />
 
           <Text style={styles.title}>{title}</Text>
-          <Text style={styles.subtitle}>{subtitle}</Text>
+          {/* Avec Noisette à droite, le sous-titre laisse de la place pour elle */}
+          <Text style={[styles.subtitle, mascot ? styles.subtitleWithMascot : null]}>{subtitle}</Text>
+
+          {mascot && (
+            <View style={styles.mascot} pointerEvents="box-none">
+              {mascot}
+            </View>
+          )}
         </View>
 
         <View
@@ -68,6 +77,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
     paddingBottom: 44,
   },
+  mascot: {
+    position: 'absolute',
+    right: 14,
+    bottom: 20,
+  },
   accent: {
     width: 42,
     height: 4,
@@ -91,6 +105,9 @@ const styles = StyleSheet.create({
     fontFamily: fonts.dmMedium,
     fontSize: 15.5,
     lineHeight: 26,
+  },
+  subtitleWithMascot: {
+    paddingRight: 124,
   },
   panel: {
     flex: 1,
