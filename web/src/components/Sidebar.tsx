@@ -1,0 +1,41 @@
+// Menu à gauche, présent sur toutes les pages.
+// La page en cours est mise en évidence automatiquement par NavLink.
+
+import { LayoutGrid, List, Map, MapPin } from 'lucide-react'
+import { NavLink } from 'react-router-dom'
+
+const links = [
+  { to: '/', label: 'Vue d’ensemble', Icon: LayoutGrid },
+  { to: '/carte', label: 'Carte', Icon: Map },
+  { to: '/signalements', label: 'Signalements', Icon: List },
+]
+
+export function Sidebar() {
+  return (
+    <aside className="sidebar">
+      <div className="brand">
+        <div className="brand-logo">
+          <MapPin size={20} color="#0E1B3C" strokeWidth={2.6} />
+        </div>
+        <div>
+          <div className="brand-name">CivAlert</div>
+          <div className="brand-sub">ESPACE URBANISTE</div>
+        </div>
+      </div>
+
+      <nav className="nav">
+        {links.map(({ to, label, Icon }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={to === '/'}
+            className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
+          >
+            <Icon size={20} strokeWidth={2} />
+            {label}
+          </NavLink>
+        ))}
+      </nav>
+    </aside>
+  )
+}
