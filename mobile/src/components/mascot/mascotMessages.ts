@@ -83,10 +83,17 @@ export const mascotLines = {
     1: ['Bon, ça reste gérable, ouf.', 'Petit souci, mais c’est bien de le dire !'],
     2: ['Je comprends, ça agace.', 'C’est noté, on s’en occupe.'],
     3: ['Ça ne devait pas être agréable.', 'Je comprends que ça t’ait tendu.'],
-    4: ['Respire un bon coup, on s’en occupe ensemble.', 'C’est normal d’être secoué.'],
+    4: [
+      'Oh non, ça a l’air vraiment stressant !',
+      'Moi aussi j’en aurais la queue toute gonflée.',
+      'Ça ne devrait pas se passer comme ça. Merci de le dire.',
+      'Je comprends, c’est pas normal de vivre ça.',
+    ],
     5: [
-      'Prends une grande respiration. Tu as bien fait de le signaler.',
-      'Je suis là. Prends le temps qu’il te faut.',
+      'Ça fait peur, ça ! Tu as bien fait de le signaler.',
+      'Je tremble rien qu’en l’imaginant.',
+      'Personne ne devrait vivre ça. Ton signalement va compter.',
+      'Aïe, c’est sérieux. On va faire entendre ta voix.',
     ],
   } as Record<number, string[]>,
 
@@ -162,8 +169,11 @@ export const dangerCategories = new Set([
 
 // Humeur de Noisette selon le niveau de stress choisi
 export function moodForStress(level: number): SquirrelMood {
-  if (level >= 4) {
-    return 'calm'
+  if (level >= 5) {
+    return 'panicked'
+  }
+  if (level === 4) {
+    return 'stressed'
   }
   if (level === 3) {
     return 'worried'

@@ -123,7 +123,7 @@ export default function ProfileScreen() {
 
         {/* Noisette, juste au-dessus du bouton de déconnexion */}
         <View style={styles.mascot}>
-          <MascotCompanion line={mascotLine} size={56} />
+          <MascotCompanion line={mascotLine} size={76} />
         </View>
 
         <Pressable

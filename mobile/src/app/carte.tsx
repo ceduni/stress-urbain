@@ -458,7 +458,7 @@ export default function MapScreen() {
           style={[styles.mascot, { bottom: cardBottom + (selectedReport ? 150 : 16) }]}
           pointerEvents="box-none"
         >
-          <MascotCompanion line={mascotLine} size={50} bubbleSide="right" autoHideMs={7000} />
+          <MascotCompanion line={mascotLine} size={72} bubbleSide="right" autoHideMs={7000} />
         </View>
       )}
 

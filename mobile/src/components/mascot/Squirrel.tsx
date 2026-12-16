@@ -1,17 +1,35 @@
 // Noisette, l'écureuil qui accompagne le citoyen pendant le signalement.
-// Dessiné en SVG, avec une humeur (content, curieux, inquiet, calme, fête)
-// qui change ses yeux, ses sourcils et sa bouche. Les animations sont faites
+// Dessiné en SVG, avec une humeur (content, curieux, inquiet, stressé,
+// paniqué, calme, fête) qui change ses yeux, ses sourcils et sa bouche.
+// Quand il est stressé ou paniqué, il transpire, sa queue se gonfle et il tremble,
+// pour montrer qu'il ressent la même chose que la personne. Les animations sont faites
 // avec Animated, l'outil d'animation de React Native.
 //   la queue se balance doucement
 //   le corps respire (plus lentement quand il est calme)
 //   il cligne des yeux de temps en temps
 //   il saute quand bounceKey change (par exemple quand on le touche)
+//   il tremble et une goutte de sueur coule quand il est stressé ou paniqué
 
 import { useEffect, useRef, useState } from 'react'
 import { Animated, Easing, View } from 'react-native'
-import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg'
+import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg'
 
-export type SquirrelMood = 'happy' | 'curious' | 'worried' | 'calm' | 'celebrate'
+export type SquirrelMood =
+  | 'happy'
+  | 'curious'
+  | 'worried'
+  | 'stressed'
+  | 'panicked'
+  | 'calm'
+  | 'celebrate'
+
+// Intensité du stress affiché, de 0 (aucun) à 3 (paniqué)
+function stressOf(mood: SquirrelMood) {
+  if (mood === 'panicked') return 3
+  if (mood === 'stressed') return 2
+  if (mood === 'worried') return 1
+  return 0
+}
 
 type Props = {
   mood?: SquirrelMood
@@ -23,6 +41,7 @@ type Props = {
 // Le dessin occupe cette zone de l'image d'origine
 const viewBox = '240 60 300 370'
 const ratio = 370 / 300
+const tailViewBox = '240 60 360 370'
 
 const fur = '#D2722F'
 const furDark = '#B95A22'
@@ -30,16 +49,31 @@ const furLight = '#E9945A'
 const cream = '#F6E3C8'
 const brown = '#5A2E1A'
 const ink = '#2B1A12'
+const sweat = '#8FD0F7'
+const sweatLine = '#3B8CC4'
 
 export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
   const tail = useRef(new Animated.Value(0)).current
   const breath = useRef(new Animated.Value(0)).current
   const jump = useRef(new Animated.Value(0)).current
+  const shake = useRef(new Animated.Value(0)).current
+  const drip = useRef(new Animated.Value(0)).current
+  const stress = stressOf(mood)
   const [isBlinking, setIsBlinking] = useState(false)
 
-  // Queue qui se balance, plus vite quand il fait la fête
+  // Queue qui se balance, vite quand il fait la fête ou qu'il panique,
+  // lentement quand il est inquiet
   useEffect(() => {
-    const duration = mood === 'celebrate' ? 450 : mood === 'calm' ? 2200 : 1400
+    const duration =
+      mood === 'celebrate' || mood === 'panicked'
+        ? 450
+        : mood === 'stressed'
+          ? 700
+          : mood === 'calm'
+            ? 2200
+            : mood === 'worried'
+              ? 2000
+              : 1400
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(tail, {
@@ -62,7 +96,7 @@ export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
 
   // Respiration, lente et ample quand il est calme pour inviter à respirer avec lui
   useEffect(() => {
-    const duration = mood === 'calm' ? 2600 : 1300
+    const duration = mood === 'calm' ? 2600 : stress >= 2 ? 700 : 1300
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(breath, {
@@ -81,7 +115,7 @@ export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
     )
     loop.start()
     return () => loop.stop()
-  }, [mood, breath])
+  }, [mood, stress, breath])
 
   // Clignement des yeux toutes les 3 à 5 secondes
   useEffect(() => {
@@ -139,6 +173,50 @@ export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
     }
   }, [mood, jump])
 
+  // Tremblement, plus rapide quand il panique
+  useEffect(() => {
+    if (stress < 2) {
+      shake.setValue(0)
+      return
+    }
+    const step = stress === 3 ? 45 : 70
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shake, { toValue: 1, duration: step, useNativeDriver: true }),
+        Animated.timing(shake, { toValue: -1, duration: step * 2, useNativeDriver: true }),
+        Animated.timing(shake, { toValue: 0, duration: step, useNativeDriver: true }),
+        Animated.delay(stress === 3 ? 120 : 600),
+      ]),
+    )
+    loop.start()
+    return () => {
+      loop.stop()
+      shake.setValue(0)
+    }
+  }, [stress, shake])
+
+  // Goutte de sueur qui coule le long de la tête
+  useEffect(() => {
+    if (stress < 2) {
+      return
+    }
+    drip.setValue(0)
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(drip, {
+          toValue: 1,
+          duration: stress === 3 ? 800 : 1300,
+          easing: Easing.in(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(drip, { toValue: 0, duration: 0, useNativeDriver: true }),
+        Animated.delay(stress === 3 ? 150 : 500),
+      ]),
+    )
+    loop.start()
+    return () => loop.stop()
+  }, [stress, drip])
+
   const width = size
   const height = size * ratio
 
@@ -148,14 +226,35 @@ export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
     outputRange: [1, mood === 'calm' ? 1.045 : 1.02],
   })
   const jumpOffset = jump.interpolate({ inputRange: [0, 1], outputRange: [0, -size * 0.16] })
+  const shakeOffset = shake.interpolate({
+    inputRange: [-1, 1],
+    outputRange: [-size * (stress === 3 ? 0.035 : 0.02), size * (stress === 3 ? 0.035 : 0.02)],
+  })
+  const dripOffset = drip.interpolate({ inputRange: [0, 1], outputRange: [0, size * 0.22] })
+  const dripOpacity = drip.interpolate({ inputRange: [0, 0.7, 1], outputRange: [1, 1, 0] })
 
   return (
     <Animated.View
-      style={{ width, height, transform: [{ translateY: jumpOffset }] }}
+      style={{ width, height, transform: [{ translateY: jumpOffset }, { translateX: shakeOffset }] }}
       accessible
       accessibilityRole="image"
       accessibilityLabel="Noisette, l’écureuil qui vous accompagne"
     >
+      {/* Flaque de sueur quand il panique */}
+      {stress === 3 && (
+        <View
+          style={{
+            position: 'absolute',
+            left: width * 0.08,
+            right: width * 0.22,
+            bottom: -height * 0.012,
+            height: height * 0.045,
+            borderRadius: 999,
+            backgroundColor: 'rgba(143, 208, 247, 0.7)',
+          }}
+        />
+      )}
+
       {/* Ombre au sol */}
       <View
         style={{
@@ -179,8 +278,9 @@ export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
           transform: [{ rotate: tailRotation }],
         }}
       >
-        <Svg width={width} height={height} viewBox={viewBox}>
-          <Tail />
+        {/* Zone un peu plus large pour que la queue gonflée ne soit pas coupée */}
+        <Svg width={width * 1.2} height={height} viewBox={tailViewBox}>
+          <Tail puff={stress >= 2 ? stress - 1 : 0} />
         </Svg>
       </Animated.View>
 
@@ -195,19 +295,64 @@ export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
         }}
       >
         <Svg width={width} height={height} viewBox={viewBox}>
-          <Body />
+          <Body earsBack={stress === 3} />
           <Face mood={mood} isBlinking={isBlinking} />
           <Scarf />
           <Acorn />
+          <Sweat stress={stress} />
         </Svg>
       </Animated.View>
+
+      {/* Goutte qui coule, par-dessus le dessin */}
+      {stress >= 2 && (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width,
+            height,
+            opacity: dripOpacity,
+            transform: [{ translateY: dripOffset }],
+          }}
+        >
+          <Svg width={width} height={height} viewBox={viewBox}>
+            <Drop x={408} y={176} scale={stress === 3 ? 1.3 : 1} />
+          </Svg>
+        </Animated.View>
+      )}
     </Animated.View>
   )
 }
 
-function Tail() {
+// puff vaut 0 (normale), 1 (gonflée) ou 2 (très gonflée et hérissée)
+function Tail({ puff = 0 }: { puff?: number }) {
+  const extra = puff * 7
+  const tufts = [
+    [520, 236],
+    [512, 196],
+    [494, 160],
+    [464, 134],
+    [428, 126],
+    [516, 280],
+    [500, 322],
+    [474, 356],
+  ]
+
   return (
     <>
+      {/* Poils hérissés autour de la queue */}
+      {puff > 0 &&
+        tufts.map(([cx, cy]) => {
+          const angle = Math.atan2(cy - 250, cx - 440)
+          const length = 18 + extra + 10
+          return (
+            <Path
+              key={`spike-${cx}-${cy}`}
+              d={`M${cx - Math.sin(angle) * 10} ${cy + Math.cos(angle) * 10} L${cx + Math.cos(angle) * length} ${cy + Math.sin(angle) * length} L${cx + Math.sin(angle) * 10} ${cy - Math.cos(angle) * 10} Z`}
+              fill={furDark}
+            />
+          )
+        })}
       <Path
         d="M372 392 C 470 392, 528 318, 520 236 C 514 168, 462 120, 410 132 C 368 142, 362 196, 400 214 C 430 228, 452 250, 446 290 C 440 330, 410 352, 372 356 Z"
         fill={furDark}
@@ -222,7 +367,7 @@ function Tail() {
         [500, 322, 17],
         [474, 356, 17],
       ].map(([cx, cy, r]) => (
-        <Circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} fill={furDark} />
+        <Circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r + extra} fill={furDark} />
       ))}
       <Path
         d="M390 372 C 470 368, 506 306, 500 240 C 496 186, 460 150, 422 154 C 394 158, 392 190, 418 202 C 452 218, 474 252, 466 296 C 460 334, 428 356, 390 362 Z"
@@ -246,7 +391,11 @@ function Tail() {
   )
 }
 
-function Body() {
+function Body({ earsBack = false }: { earsBack?: boolean }) {
+  // Quand il panique, les oreilles se rabattent vers l'arrière
+  const leftEar = earsBack ? 'rotate(-28 312 142)' : undefined
+  const rightEar = earsBack ? 'rotate(28 356 142)' : undefined
+
   return (
     <>
       {/* Pattes arrière */}
@@ -264,16 +413,20 @@ function Body() {
       />
 
       {/* Oreilles */}
-      <Path
-        d="M300 140 C 284 110, 288 84, 298 70 C 302 80, 308 72, 310 82 C 318 98, 322 124, 320 146 Z"
-        fill={furDark}
-      />
-      <Path
-        d="M368 140 C 384 110, 380 84, 370 70 C 366 80, 360 72, 358 82 C 350 98, 346 124, 348 146 Z"
-        fill={furDark}
-      />
-      <Path d="M304 136 C 296 116, 298 100, 303 92 C 310 106, 314 122, 314 138 Z" fill="#F2B8A0" />
-      <Path d="M364 136 C 372 116, 370 100, 365 92 C 358 106, 354 122, 354 138 Z" fill="#F2B8A0" />
+      <G transform={leftEar}>
+        <Path
+          d="M300 140 C 284 110, 288 84, 298 70 C 302 80, 308 72, 310 82 C 318 98, 322 124, 320 146 Z"
+          fill={furDark}
+        />
+        <Path d="M304 136 C 296 116, 298 100, 303 92 C 310 106, 314 122, 314 138 Z" fill="#F2B8A0" />
+      </G>
+      <G transform={rightEar}>
+        <Path
+          d="M368 140 C 384 110, 380 84, 370 70 C 366 80, 360 72, 358 82 C 350 98, 346 124, 348 146 Z"
+          fill={furDark}
+        />
+        <Path d="M364 136 C 372 116, 370 100, 365 92 C 358 106, 354 122, 354 138 Z" fill="#F2B8A0" />
+      </G>
 
       {/* Tête, joues et museau */}
       <Path
@@ -307,7 +460,8 @@ function Body() {
 
 // Yeux, sourcils et bouche, selon l'humeur
 function Face({ mood, isBlinking }: { mood: SquirrelMood; isBlinking: boolean }) {
-  const closedEyes = isBlinking || mood === 'calm'
+  // Quand il panique, il ne cligne pas des yeux (il fixe, les yeux grands ouverts)
+  const closedEyes = (isBlinking && mood !== 'panicked') || mood === 'calm'
 
   return (
     <>
@@ -324,16 +478,33 @@ function Face({ mood, isBlinking }: { mood: SquirrelMood; isBlinking: boolean })
           <Path d="M294 188 Q306 198 318 188" {...line(4)} />
           <Path d="M350 188 Q362 198 374 188" {...line(4)} />
         </>
+      ) : mood === 'panicked' ? (
+        <WideEyes />
       ) : (
-        <Eyes lookAside={mood === 'curious'} small={mood === 'worried'} />
+        <Eyes
+          lookAside={mood === 'curious'}
+          small={mood === 'worried' || mood === 'stressed'}
+        />
       )}
 
-      {/* Sourcils */}
+      {/* Sourcils, foncés et épais quand il est inquiet pour bien se voir */}
       {mood === 'worried' ? (
         // Inquiet, les sourcils remontent vers le milieu
         <>
-          <Path d="M292 168 Q304 166 316 158" {...line(3, '#8A4219')} />
-          <Path d="M352 158 Q364 166 376 168" {...line(3, '#8A4219')} />
+          <Path d="M290 170 Q304 166 318 154" {...line(5.5, brown)} />
+          <Path d="M350 154 Q364 166 378 170" {...line(5.5, brown)} />
+        </>
+      ) : mood === 'stressed' ? (
+        // Stressé, encore plus relevés et rapprochés
+        <>
+          <Path d="M288 168 Q304 162 320 146" {...line(6, brown)} />
+          <Path d="M348 146 Q364 162 380 168" {...line(6, brown)} />
+        </>
+      ) : mood === 'panicked' ? (
+        // Paniqué, très hauts au-dessus des grands yeux
+        <>
+          <Path d="M286 160 Q302 150 320 138" {...line(6, brown)} />
+          <Path d="M348 138 Q366 150 382 160" {...line(6, brown)} />
         </>
       ) : mood === 'curious' ? (
         // Curieux, un sourcil levé
@@ -350,7 +521,20 @@ function Face({ mood, isBlinking }: { mood: SquirrelMood; isBlinking: boolean })
 
       {/* Bouche */}
       {mood === 'worried' ? (
-        <Path d="M318 234 Q326 228 334 234 Q342 240 350 234" {...line(2.6, brown)} />
+        // Petite bouche tordue vers le bas
+        <Path d="M318 238 Q326 228 334 234 Q342 240 350 232" {...line(3.4, brown)} />
+      ) : mood === 'stressed' ? (
+        // Dents serrées
+        <>
+          <Rect x={314} y={224} width={40} height={18} rx={8} fill="#FFFFFF" stroke={brown} strokeWidth={3} />
+          <Path d="M316 233 L352 233 M324 225 L324 241 M334 225 L334 241 M344 225 L344 241" stroke={brown} strokeWidth={2} />
+        </>
+      ) : mood === 'panicked' ? (
+        // Bouche grande ouverte
+        <>
+          <Ellipse cx={334} cy={238} rx={11} ry={14} fill={brown} />
+          <Ellipse cx={334} cy={245} rx={7} ry={5} fill="#E9806E" />
+        </>
       ) : mood === 'curious' ? (
         <Ellipse cx={334} cy={232} rx={5} ry={6} fill={brown} />
       ) : mood === 'celebrate' ? (
@@ -363,6 +547,59 @@ function Face({ mood, isBlinking }: { mood: SquirrelMood; isBlinking: boolean })
           <Path d="M334 218 L334 226" {...line(2.4, brown)} />
           <Path d="M334 226 Q326 234 318 228 M334 226 Q342 234 350 228" {...line(2.4, brown)} />
           <Rect x={328} y={228} width={12} height={9} rx={2} fill="#FFFFFF" />
+        </>
+      )}
+    </>
+  )
+}
+
+// Grands yeux ronds avec de petites pupilles, quand il panique
+function WideEyes() {
+  return (
+    <>
+      <Ellipse cx={306} cy={188} rx={16} ry={18} fill="#FFFFFF" stroke={ink} strokeWidth={3.5} />
+      <Ellipse cx={362} cy={188} rx={16} ry={18} fill="#FFFFFF" stroke={ink} strokeWidth={3.5} />
+      <Circle cx={308} cy={190} r={5.5} fill={ink} />
+      <Circle cx={360} cy={190} r={5.5} fill={ink} />
+    </>
+  )
+}
+
+// Une goutte de sueur, pointe vers le haut
+function Drop({ x, y, scale = 1 }: { x: number; y: number; scale?: number }) {
+  const h = 16 * scale
+  const w = 10 * scale
+  return (
+    <>
+      <Path
+        d={`M${x} ${y - h} C ${x + w} ${y - h * 0.2}, ${x + w} ${y + h * 0.6}, ${x} ${y + h * 0.6} C ${x - w} ${y + h * 0.6}, ${x - w} ${y - h * 0.2}, ${x} ${y - h} Z`}
+        fill={sweat}
+        stroke={sweatLine}
+        strokeWidth={2.5}
+      />
+      <Ellipse cx={x - w * 0.35} cy={y + h * 0.05} rx={2.5 * scale} ry={4 * scale} fill="#FFFFFF" />
+    </>
+  )
+}
+
+// Gouttes fixes et traits de choc, selon le niveau de stress
+function Sweat({ stress }: { stress: number }) {
+  if (stress === 0) {
+    return null
+  }
+  return (
+    <>
+      {/* Toujours une goutte sur la tempe */}
+      <Drop x={398} y={150} scale={stress === 3 ? 1.4 : 1.15} />
+      {stress >= 2 && <Drop x={268} y={160} scale={stress === 3 ? 1.2 : 0.95} />}
+      {stress === 3 && (
+        <>
+          <Drop x={286} y={122} scale={0.9} />
+          {/* Traits de choc, comme dans les BD */}
+          <Path
+            d="M252 182 L232 176 M254 204 L234 208 M416 182 L436 176 M414 204 L434 208"
+            {...line(4, ink)}
+          />
         </>
       )}
     </>

@@ -73,7 +73,7 @@ export default function ReportConfirmationScreen() {
       >
         {/* Noisette remplace l'icône de confirmation */}
         <View style={styles.mascot}>
-          <MascotCompanion line={mascotLine} size={92} bubbleSide="right" />
+          <MascotCompanion line={mascotLine} size={116} bubbleSide="right" />
         </View>
 
         {report?.joinedPeopleCount ? (

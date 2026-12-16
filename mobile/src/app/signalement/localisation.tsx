@@ -729,7 +729,7 @@ export default function ReportPlaceScreen() {
 
       {/* Noisette, en haut à droite, par-dessus la carte */}
       <View style={[styles.mascot, { top: insets.top + 58 }]} pointerEvents="box-none">
-        <MascotCompanion line={mascotLine} size={58} autoHideMs={7000} />
+        <MascotCompanion line={mascotLine} size={76} autoHideMs={7000} />
       </View>
 
       {/* Panneau du bas, qui change à chaque étape */}

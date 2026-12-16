@@ -143,7 +143,7 @@ export default function HomeScreen() {
         {/* Noisette, l'écureuil qui accompagne la personne */}
         {!isLoadingReports && (
           <View style={styles.mascot}>
-            <MascotCompanion line={mascotLine} size={60} />
+            <MascotCompanion line={mascotLine} size={80} />
           </View>
         )}
 

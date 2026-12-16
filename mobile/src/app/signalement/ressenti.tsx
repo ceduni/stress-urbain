@@ -519,7 +519,7 @@ export default function ReportFeelingScreen() {
 
               {/* Noisette réagit ici, juste au-dessus du niveau de stress */}
               <View style={styles.mascot}>
-                <MascotCompanion line={mascotLine} size={52} />
+                <MascotCompanion line={mascotLine} size={72} />
               </View>
 
               {/* Niveau de stress, avec un visage et une phrase pour chaque niveau */}

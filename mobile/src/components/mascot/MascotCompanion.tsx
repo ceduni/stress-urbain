@@ -64,12 +64,12 @@ export function MascotCompanion({ line, size = 64, bubbleSide = 'left', autoHide
   }, [])
 
   // On touche Noisette : un saut et une phrase pour faire sourire.
-  // Pas de blague quand la personne est très stressée (humeur calme).
+  // Pas de blague quand la personne est très stressée.
   function onPressSquirrel() {
     setBounceKey((key) => key + 1)
     setIsBubbleOpen(true)
 
-    if (line.mood === 'calm') {
+    if (line.mood === 'calm' || line.mood === 'stressed' || line.mood === 'panicked') {
       return
     }
 
