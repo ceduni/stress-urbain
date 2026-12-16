@@ -70,6 +70,10 @@ local function find_kind(tags)
     for _, key in ipairs(key_order) do
         local value = tags[key]
         if value and kept[key][value] then
+            -- Une station de métro est marquée station=subway
+            if value == 'station' and tags.station == 'subway' then
+                return key, 'subway_station'
+            end
             return key, value
         end
     end

@@ -83,17 +83,59 @@ const placeKindLabels: Record<string, string> = {
   mall: 'Centre commercial',
   department_store: 'Grand magasin',
   supermarket: 'Épicerie',
-  station: 'Station ou gare',
+  subway_station: 'Station de métro',
+  station: 'Gare',
   civic: 'Édifice public',
   public: 'Édifice public',
 }
 
-// Cherche les lieux nommés. Si la table osm_places n'existe pas encore
-// (import des lieux pas fait), on renvoie simplement une liste vide.
+// Mots du type de lieu, ajoutés au texte de recherche. Comme ça, "metro universite"
+// trouve la station Université-de-Montréal, et "centre sportif" trouve le CEPSUM.
+// Les mots sont déjà sans accents, comme le texte cherché.
+const placeKindWords = `
+  CASE kind_value
+    WHEN 'subway_station' THEN 'station metro'
+    WHEN 'station' THEN 'station gare train'
+    WHEN 'bus_station' THEN 'gare autobus terminus bus'
+    WHEN 'university' THEN 'universite campus'
+    WHEN 'college' THEN 'cegep college'
+    WHEN 'school' THEN 'ecole'
+    WHEN 'kindergarten' THEN 'garderie cpe'
+    WHEN 'library' THEN 'bibliotheque'
+    WHEN 'community_centre' THEN 'centre communautaire'
+    WHEN 'sports_centre' THEN 'centre sportif sport'
+    WHEN 'stadium' THEN 'stade'
+    WHEN 'ice_rink' THEN 'patinoire arena'
+    WHEN 'swimming_pool' THEN 'piscine'
+    WHEN 'park' THEN 'parc'
+    WHEN 'playground' THEN 'parc jeux'
+    WHEN 'hospital' THEN 'hopital'
+    WHEN 'clinic' THEN 'clinique'
+    WHEN 'museum' THEN 'musee'
+    WHEN 'mall' THEN 'centre commercial'
+    WHEN 'supermarket' THEN 'epicerie'
+    WHEN 'townhall' THEN 'mairie hotel de ville'
+    ELSE ''
+  END
+`
+
+// Cherche les lieux nommés. Chaque mot tapé doit se trouver dans le nom, les
+// autres noms ou le type du lieu, dans n'importe quel ordre.
+// Si la table osm_places n'existe pas encore (import des lieux pas fait),
+// on renvoie simplement une liste vide.
 async function searchPlaces(normalizedQuery: string, limit: number) {
+  const words = normalizedQuery.split(' ').filter((word) => word.length > 0)
+
   try {
     const result = await pool.query<PlaceRow>(
       `
+        WITH searchable AS (
+          SELECT
+            osm_places.*,
+            place_search_text(name, other_names) || ' ' || ${placeKindWords} AS search_text
+          FROM osm_places
+        )
+
         SELECT * FROM (
           -- Un seul résultat par nom, pour ne pas afficher dix bâtiments
           -- qui s'appellent tous "Université de Montréal"
@@ -105,15 +147,19 @@ async function searchPlaces(normalizedQuery: string, limit: number) {
             address,
             ST_Y(geom)::DOUBLE PRECISION AS latitude,
             ST_X(geom)::DOUBLE PRECISION AS longitude,
-            WORD_SIMILARITY($1, place_search_text(name, other_names)) AS score
-          FROM osm_places
-          WHERE place_search_text(name, other_names) ILIKE '%' || $1 || '%'
+            WORD_SIMILARITY($1, search_text) AS score
+          FROM searchable
+          WHERE NOT EXISTS (
+            SELECT 1
+            FROM UNNEST($3::TEXT[]) AS word
+            WHERE searchable.search_text NOT LIKE '%' || word || '%'
+          )
           ORDER BY LOWER(name), (kind_key = 'building'), osm_type DESC
         ) AS places
         ORDER BY score DESC, LENGTH(name)
         LIMIT $2
       `,
-      [normalizedQuery, limit],
+      [normalizedQuery, limit, words],
     )
 
     return result.rows
