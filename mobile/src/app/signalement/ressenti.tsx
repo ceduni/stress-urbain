@@ -7,7 +7,7 @@
 
 import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
-import { Camera, Check, ChevronLeft, ImagePlus, Info, Send, X } from 'lucide-react-native'
+import { Camera, Check, ChevronDown, ChevronLeft, ImagePlus, Info, Send, X } from 'lucide-react-native'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
@@ -846,46 +846,87 @@ type QuestionFieldProps = {
   onToggle: (value: string) => void
 }
 
-// Une question à choix unique ou multiple, affichée en pastilles
+// Une question à choix unique ou multiple, affichée en pastilles.
+// Une question facultative est repliée au départ : on voit seulement son titre,
+// avec une flèche pour afficher les réponses. Une fois repliée, la réponse choisie
+// reste visible sous le titre.
 function QuestionField({ question, value, onSelect, onToggle }: QuestionFieldProps) {
   const isMultiple = question.answerType === 'multiple'
+  const [isOpen, setIsOpen] = useState(question.required)
+
+  // Texte des réponses déjà choisies, pour le résumé quand la question est repliée
+  const selectedLabels = question.options
+    .filter((option) =>
+      isMultiple
+        ? Array.isArray(value) && value.includes(option.value)
+        : value === option.value,
+    )
+    .map((option) => option.label)
+
+  const label = (
+    <Text style={styles.questionLabel}>
+      {question.label}
+      {question.required ? '' : ' (facultatif)'}
+    </Text>
+  )
 
   return (
     <View>
-      <Text style={styles.questionLabel}>
-        {question.label}
-        {question.required ? '' : ' (facultatif)'}
-      </Text>
-
-      {question.helpText ? (
-        <Text style={styles.questionHelp}>{question.helpText}</Text>
+      {question.required ? (
+        label
       ) : (
-        isMultiple && <Text style={styles.questionHelp}>Plusieurs choix possibles</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: isOpen }}
+          accessibilityHint={isOpen ? 'Masquer les réponses' : 'Afficher les réponses'}
+          onPress={() => setIsOpen((open) => !open)}
+          hitSlop={6}
+          style={styles.optionalHeader}
+        >
+          <View style={styles.optionalTitle}>{label}</View>
+          <View style={[styles.chevron, isOpen && styles.chevronOpen]}>
+            <ChevronDown size={20} color={colors.navy} strokeWidth={2.4} />
+          </View>
+        </Pressable>
       )}
 
-      <View style={styles.options} accessibilityRole={isMultiple ? undefined : 'radiogroup'}>
-        {question.options.map((option) => {
-          const isSelected = isMultiple
-            ? Array.isArray(value) && value.includes(option.value)
-            : value === option.value
+      {!isOpen && selectedLabels.length > 0 && (
+        <Text style={styles.selectedSummary}>{selectedLabels.join(', ')}</Text>
+      )}
 
-          return (
-            <Pressable
-              key={option.value}
-              accessibilityRole={isMultiple ? 'checkbox' : 'radio'}
-              accessibilityState={{ checked: isSelected }}
-              onPress={() => (isMultiple ? onToggle(option.value) : onSelect(option.value))}
-              style={[styles.option, isSelected && styles.optionSelected]}
-            >
-              {isSelected && <Check size={16} color={colors.orange} strokeWidth={3} />}
+      {isOpen && (
+        <>
+          {question.helpText ? (
+            <Text style={styles.questionHelp}>{question.helpText}</Text>
+          ) : (
+            isMultiple && <Text style={styles.questionHelp}>Plusieurs choix possibles</Text>
+          )}
 
-              <Text style={[styles.optionText, isSelected && styles.optionTextSelected]}>
-                {option.label}
-              </Text>
-            </Pressable>
-          )
-        })}
-      </View>
+          <View style={styles.options} accessibilityRole={isMultiple ? undefined : 'radiogroup'}>
+            {question.options.map((option) => {
+              const isSelected = isMultiple
+                ? Array.isArray(value) && value.includes(option.value)
+                : value === option.value
+
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole={isMultiple ? 'checkbox' : 'radio'}
+                  accessibilityState={{ checked: isSelected }}
+                  onPress={() => (isMultiple ? onToggle(option.value) : onSelect(option.value))}
+                  style={[styles.option, isSelected && styles.optionSelected]}
+                >
+                  {isSelected && <Check size={16} color={colors.orange} strokeWidth={3} />}
+
+                  <Text style={[styles.optionText, isSelected && styles.optionTextSelected]}>
+                    {option.label}
+                  </Text>
+                </Pressable>
+              )
+            })}
+          </View>
+        </>
+      )}
     </View>
   )
 }
@@ -975,6 +1016,31 @@ const styles = StyleSheet.create({
   },
   cardMissing: {
     borderColor: '#F04455',
+  },
+  optionalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  optionalTitle: {
+    flex: 1,
+  },
+  chevron: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    backgroundColor: ui.neutralIcon,
+  },
+  chevronOpen: {
+    transform: [{ rotate: '180deg' }],
+  },
+  selectedSummary: {
+    marginTop: 6,
+    color: ui.accentText,
+    fontFamily: fonts.dmBold,
+    fontSize: 13.5,
   },
   questionLabel: {
     color: colors.navy,
