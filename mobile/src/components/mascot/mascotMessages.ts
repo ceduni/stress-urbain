@@ -178,5 +178,8 @@ export function moodForStress(level: number): SquirrelMood {
   if (level === 3) {
     return 'worried'
   }
-  return 'happy'
+  if (level === 2) {
+    return 'uneasy'
+  }
+  return 'awkward'
 }

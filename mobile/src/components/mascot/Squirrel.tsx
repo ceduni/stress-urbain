@@ -1,6 +1,6 @@
 // Noisette, l'écureuil qui accompagne le citoyen pendant le signalement.
-// Dessiné en SVG, avec une humeur (content, curieux, inquiet, stressé,
-// paniqué, calme, fête) qui change ses yeux, ses sourcils et sa bouche.
+// Dessiné en SVG, avec une humeur (content, curieux, gêné, mal à l'aise, inquiet,
+// stressé, paniqué, calme, fête) qui change ses yeux, ses sourcils et sa bouche.
 // Quand il est stressé ou paniqué, il transpire, sa queue se gonfle et il tremble,
 // pour montrer qu'il ressent la même chose que la personne. Les animations sont faites
 // avec Animated, l'outil d'animation de React Native.
@@ -17,6 +17,8 @@ import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg'
 export type SquirrelMood =
   | 'happy'
   | 'curious'
+  | 'awkward'
+  | 'uneasy'
   | 'worried'
   | 'stressed'
   | 'panicked'
@@ -71,7 +73,7 @@ export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
           ? 700
           : mood === 'calm'
             ? 2200
-            : mood === 'worried'
+            : mood === 'worried' || mood === 'uneasy'
               ? 2000
               : 1400
     const loop = Animated.loop(
@@ -295,7 +297,7 @@ export function Squirrel({ mood = 'happy', size = 90, bounceKey = 0 }: Props) {
         }}
       >
         <Svg width={width} height={height} viewBox={viewBox}>
-          <Body earsBack={stress === 3} />
+          <Body earsBack={stress === 3} blush={mood === 'awkward'} />
           <Face mood={mood} isBlinking={isBlinking} />
           <Scarf />
           <Acorn />
@@ -391,7 +393,7 @@ function Tail({ puff = 0 }: { puff?: number }) {
   )
 }
 
-function Body({ earsBack = false }: { earsBack?: boolean }) {
+function Body({ earsBack = false, blush = false }: { earsBack?: boolean; blush?: boolean }) {
   // Quand il panique, les oreilles se rabattent vers l'arrière
   const leftEar = earsBack ? 'rotate(-28 312 142)' : undefined
   const rightEar = earsBack ? 'rotate(28 356 142)' : undefined
@@ -447,9 +449,9 @@ function Body({ earsBack = false }: { earsBack?: boolean }) {
         strokeLinecap="round"
       />
 
-      {/* Joues roses et nez */}
-      <Ellipse cx={282} cy={216} rx={12} ry={7} fill="#F2A08A" opacity={0.85} />
-      <Ellipse cx={386} cy={216} rx={12} ry={7} fill="#F2A08A" opacity={0.85} />
+      {/* Joues roses et nez. Gêné, il rougit davantage */}
+      <Ellipse cx={282} cy={216} rx={blush ? 16 : 12} ry={blush ? 9 : 7} fill={blush ? '#EE6F5C' : '#F2A08A'} opacity={0.85} />
+      <Ellipse cx={386} cy={216} rx={blush ? 16 : 12} ry={blush ? 9 : 7} fill={blush ? '#EE6F5C' : '#F2A08A'} opacity={0.85} />
       <Path
         d="M326 208 C 326 202, 342 202, 342 208 C 342 214, 334 218, 334 218 C 334 218, 326 214, 326 208 Z"
         fill={brown}
@@ -481,10 +483,12 @@ function Face({ mood, isBlinking }: { mood: SquirrelMood; isBlinking: boolean })
       ) : mood === 'panicked' ? (
         <WideEyes />
       ) : (
-        <Eyes
-          lookAside={mood === 'curious'}
-          small={mood === 'worried' || mood === 'stressed'}
-        />
+        <>
+          <Eyes
+            lookAside={mood === 'curious' || mood === 'awkward'}
+            small={mood === 'worried' || mood === 'stressed'}
+          />
+        </>
       )}
 
       {/* Sourcils, foncés et épais quand il est inquiet pour bien se voir */}
@@ -505,6 +509,18 @@ function Face({ mood, isBlinking }: { mood: SquirrelMood; isBlinking: boolean })
         <>
           <Path d="M286 160 Q302 150 320 138" {...line(6, brown)} />
           <Path d="M348 138 Q366 150 382 160" {...line(6, brown)} />
+        </>
+      ) : mood === 'uneasy' ? (
+        // Mal à l'aise, sourcils à peine relevés au milieu
+        <>
+          <Path d="M292 166 Q304 164 317 160" {...line(4, brown)} />
+          <Path d="M351 160 Q364 164 376 166" {...line(4, brown)} />
+        </>
+      ) : mood === 'awkward' ? (
+        // Gêné, sourcils un peu relevés au milieu
+        <>
+          <Path d="M292 164 Q304 160 317 156" {...line(4, brown)} />
+          <Path d="M351 156 Q364 160 376 164" {...line(4, brown)} />
         </>
       ) : mood === 'curious' ? (
         // Curieux, un sourcil levé
@@ -535,6 +551,12 @@ function Face({ mood, isBlinking }: { mood: SquirrelMood; isBlinking: boolean })
           <Ellipse cx={334} cy={238} rx={11} ry={14} fill={brown} />
           <Ellipse cx={334} cy={245} rx={7} ry={5} fill="#E9806E" />
         </>
+      ) : mood === 'uneasy' ? (
+        // Petite bouche droite
+        <Path d="M322 233 L346 233" {...line(3.4, brown)} />
+      ) : mood === 'awkward' ? (
+        // Sourire en coin, un peu crispé
+        <Path d="M318 232 Q330 238 340 234 Q346 232 350 226" {...line(3.4, brown)} />
       ) : mood === 'curious' ? (
         <Ellipse cx={334} cy={232} rx={5} ry={6} fill={brown} />
       ) : mood === 'celebrate' ? (
