@@ -130,9 +130,9 @@ body {
 /* Carte et panneau du lieu sélectionné, côte à côte */
 .map-layout {
   display: flex;
-  flex: 1;
   gap: 16px;
-  min-height: 560px;
+  height: calc(100vh - 150px);
+  min-height: 520px;
 }
 
 /* Cartes blanches */
@@ -156,23 +156,266 @@ body {
   font-size: 12.5px;
 }
 
-/* Emplacement vide, en attendant les vraies données */
-.placeholder {
-  display: grid;
-  flex: 1;
-  min-height: 60px;
-  margin-top: 14px;
-  place-items: center;
-  border: 1.5px dashed var(--line);
-  border-radius: 12px;
-  background: var(--soft);
-  color: var(--muted);
-  font-size: 13px;
-}
-
 /* Écrans plus petits : la carte et le panneau passent l'un sous l'autre */
 @media (max-width: 1000px) {
   .map-layout {
     flex-direction: column;
   }
+}
+
+/* Indicateur de connexion au serveur, en bas du menu */
+.server-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 12px;
+  border-top: 1px solid #23325c;
+  color: var(--menu-muted);
+  font-size: 12.5px;
+}
+
+.server-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--menu-muted);
+}
+
+.server-dot.ok {
+  background: #2ecc8a;
+}
+
+.server-dot.error {
+  background: #e2453e;
+}
+
+/* Tableau des signalements */
+.table-card {
+  padding: 8px;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+table.loading {
+  opacity: 0.5;
+}
+
+th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+td {
+  padding: 12px;
+  border-bottom: 1px solid #f0ebe0;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+td.strong {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.joined {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.stress-cell {
+  white-space: nowrap;
+}
+
+.stress-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
+  border-radius: 50%;
+}
+
+.status-pill {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.status-pill.new {
+  background: #e8f1fc;
+  color: #2f5da8;
+}
+
+.status-pill.in_progress {
+  background: #fff3d6;
+  color: #a86a00;
+}
+
+.status-pill.resolved {
+  background: #e3f5ec;
+  color: #1f7a54;
+}
+
+.status-pill.rejected {
+  background: #f2eee5;
+  color: #6b7186;
+}
+
+.table-message {
+  padding: 40px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.table-message.error {
+  color: #c2303f;
+}
+
+/* Pagination sous le tableau */
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.pagination-buttons {
+  display: flex;
+  gap: 10px;
+}
+
+.pagination button {
+  height: 38px;
+  padding: 0 16px;
+  border: 1.5px solid var(--line);
+  border-radius: 19px;
+  background: #fff;
+  color: var(--navy);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pagination button.primary {
+  border-color: var(--navy);
+  background: var(--navy);
+  color: #fff;
+  font-weight: 700;
+}
+
+.pagination button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* Page Carte */
+.map-card {
+  position: relative;
+  flex: 1;
+  padding: 0;
+  overflow: hidden;
+}
+
+.map {
+  width: 100%;
+  height: 100%;
+}
+
+.map-legend {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  z-index: 500;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  font-size: 12.5px;
+}
+
+.map-legend-title {
+  color: var(--muted);
+}
+
+.map-legend-item .stress-dot {
+  margin-right: 4px;
+}
+
+.map-error {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 500;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: #fff;
+  color: #c2303f;
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+
+.map-panel {
+  width: 330px;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.map-panel-title {
+  margin-top: 4px;
+  font-family: 'Baloo 2', sans-serif;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  row-gap: 12px;
+  margin-top: 18px;
+  font-size: 13.5px;
+}
+
+.details dt {
+  color: var(--muted);
+}
+
+.map-panel-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.map-panel-empty span {
+  font-size: 12.5px;
 }

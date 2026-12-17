@@ -4,6 +4,8 @@
 import { LayoutGrid, List, Map, MapPin } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
+import { ServerStatus } from './ServerStatus'
+
 const links = [
   { to: '/', label: 'Vue d’ensemble', Icon: LayoutGrid },
   { to: '/carte', label: 'Carte', Icon: Map },
@@ -36,6 +38,8 @@ export function Sidebar() {
           </NavLink>
         ))}
       </nav>
+
+      <ServerStatus />
     </aside>
   )
 }

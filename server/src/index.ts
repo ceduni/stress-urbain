@@ -22,6 +22,7 @@ import {
 import { zonesRouter } from './routes/zones.js'
 import { addressesRouter } from './routes/addresses.js'
 import { reportsRouter, uploadsDirectory } from './routes/reports.js'
+import { urbanisteRouter } from './routes/urbaniste.js'
 
 
 const app = express()
@@ -86,6 +87,7 @@ app.use('/api/auth', authRouter)
 app.use('/api/zones', zonesRouter)
 app.use('/api/addresses', addressesRouter)
 app.use('/api/reports', reportsRouter)
+app.use('/api/urbaniste', urbanisteRouter)
 
 // Photos des signalements, servies depuis le dossier uploads.
 // Leur nom est aléatoire, ce qui empêche de deviner l'adresse d'une photo.
