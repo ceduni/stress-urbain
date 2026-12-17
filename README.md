@@ -4,11 +4,13 @@ Projet IFT3150, Université de Montréal, automne 2026.
 
 CivAlert permet aux citoyens de signaler les moments de stress qu'ils vivent en ville, par exemple une traverse dangereuse, un trottoir abîmé ou un éclairage en panne. L'application détecte la zone où se trouve le citoyen (école, parc, station de transport...) à partir des données OpenStreetMap, propose les catégories de problèmes adaptées à cette zone, puis pose des questions propres à la zone et à la catégorie choisies.
 
-Les signalements sont pensés pour servir aux urbanistes. Un tableau de bord séparé permettra de voir les points chauds sur une carte et de décider quoi corriger en priorité.
+Les signalements sont pensés pour servir aux urbanistes. Un site web séparé, réservé aux urbanistes, montre les signalements sur une carte, des statistiques simples et un score de priorité pour décider quoi corriger en premier.
 
 Site de suivi du projet, https://github.com/emnagarna/stress-urbain
 
 ## Fonctionnalités
+
+### Application citoyenne
 
 - Création de compte et connexion, avec une session gardée sur le serveur.
 - Signalement sur une seule page, avec la carte toujours visible et un panneau qui change à chaque étape.
@@ -16,33 +18,58 @@ Site de suivi du projet, https://github.com/emnagarna/stress-urbain
   2. Confirmer la zone détectée automatiquement.
   3. Choisir le problème. La carte ne montre alors que les signalements utiles.
   4. Si le même problème a déjà été signalé à moins de 50 m, voir un résumé anonyme et le rejoindre avec "Moi aussi".
-- Noisette, un écureuil animé qui accompagne le citoyen pendant le signalement. Il réagit à chaque étape avec une petite phrase, apaise quand le stress est élevé et fait sourire quand on le touche.
-- Formulaire allégé, avec la photo en haut, les questions sur le problème, puis le niveau de stress (échelle de visages) et la nature du stress. Pour un "Moi aussi", seules les questions sur le ressenti sont posées.
+- Noisette, un écureuil animé qui accompagne le citoyen de la page de bienvenue jusqu'à la confirmation. Il réagit à chaque étape avec une petite phrase, montre le même niveau de stress que le citoyen (il transpire et tremble aux niveaux 4 et 5) et fait sourire quand on le touche.
+- Formulaire allégé, avec la photo en haut, les questions sur le problème, puis le niveau de stress (échelle de visages) et la nature du stress. Les questions facultatives sont repliées, une flèche affiche leurs réponses. Pour un "Moi aussi", seules les questions sur le ressenti sont posées.
 - Numéro de référence donné à chaque signalement envoyé.
 - Accueil avec les compteurs (envoyés, en cours, résolus) et les derniers signalements.
 - Liste et détail de mes signalements.
-- Carte de tous les signalements, avec des filtres par auteur, période, statut, zone et catégorie.
+- Carte de tous les signalements, regroupés en bulles (un "Moi aussi" avec son signalement d'origine, et le même problème à moins de 25 m), avec des filtres par auteur, période, statut, zone et catégorie.
+
+### Site des urbanistes
+
+- Connexion réservée aux comptes qui ont le rôle urbaniste.
+- Vue d'ensemble avec quatre chiffres clés (signalements, citoyens différents, stress moyen, part des niveaux 4 et 5) et quatre graphes (signalements par semaine, répartition des niveaux de stress, stress moyen par type de problème et par type de lieu).
+- Carte de Montréal où chaque point réunit les signalements du même problème à moins de 25 m. Sa couleur montre le stress moyen, et un clic affiche le détail du lieu.
+- Tableau des signalements, avec une ligne par problème et le détail de chaque "Moi aussi" et de son niveau de stress.
+- Page Priorités qui classe les lieux encore ouverts selon un score sur 25.
+- Filtres par période, type de problème, type de lieu et statut, gardés d'une page à l'autre.
+
+### Score de priorité
+
+Le score additionne cinq facteurs notés de 1 à 5, pour un total sur 25. Il est calculé par le serveur pour chaque lieu où un problème est encore ouvert.
+
+| Facteur | Calcul |
+| --- | --- |
+| Fréquence | nombre de personnes différentes, 1 = 1, 2 = 2, 3 à 4 = 3, 5 à 9 = 4, 10 et plus = 5 |
+| Intensité | stress moyen des signalements, de 1 à 5 |
+| Persistance | temps entre le premier et le dernier signalement, moins d'une semaine = 1, moins d'un mois = 2, moins de 3 mois = 3, moins de 6 mois = 4, 6 mois et plus = 5 |
+| Vulnérabilité | type de lieu, école ou garderie = 5, résidence pour aînés ou hôpital = 4, station de transport = 3, piste cyclable = 2, parc ou rue résidentielle = 1 |
+| Proximité | distance au lieu sensible le plus proche (école, garderie, hôpital, clinique, résidence pour aînés), moins de 50 m = 5, moins de 100 m = 4, moins de 200 m = 3, moins de 500 m = 2, plus loin = 1 |
+
+Classes de priorité, critique de 20 à 25, sérieux de 15 à 19, modéré de 10 à 14, faible de 5 à 9.
 
 ## Technologies
 
 | Partie | Outils |
 | --- | --- |
 | Application mobile | React Native, Expo SDK 58, expo-router, react-native-maps, lucide-react-native |
+| Site des urbanistes | React, Vite, React Router, Leaflet (react-leaflet), Recharts |
 | Serveur | Node.js, Express 5, TypeScript, zod, express-session |
 | Base de données | PostgreSQL, PostGIS |
-| Données ouvertes | OpenStreetMap (zones), portail de données ouvertes de Montréal (adresses) |
+| Données ouvertes | OpenStreetMap (zones, lieux nommés, fond de carte du site), portail de données ouvertes de Montréal (adresses) |
 
 La carte utilise Apple Maps sur iPhone et Google Maps sur Android, grâce à react-native-maps.
 
 ## Architecture
 
 ```text
-Application mobile (Expo)  -->  API Express (port 3001)  -->  PostgreSQL et PostGIS
-                                     |
-                                     +-->  dossier uploads (photos)
+Application mobile (Expo)  --+
+                             +-->  API Express (port 3001)  -->  PostgreSQL et PostGIS
+Site des urbanistes (Vite) --+            |
+                                          +-->  dossier uploads (photos)
 ```
 
-L'application ne parle jamais directement à la base. Elle passe toujours par l'API.
+L'application et le site ne parlent jamais directement à la base. Ils passent toujours par l'API. Tous les calculs (moyennes, regroupements, score) sont faits par le serveur, en SQL.
 
 ## Structure du dépôt
 
@@ -51,12 +78,13 @@ civalert-final/
 ├── server/                     API Express
 │   └── src/
 │       ├── index.ts            point de départ du serveur
-│       ├── routes/             auth, reports, zones, addresses
-│       ├── middleware/         vérifie que l'utilisateur est connecté
+│       ├── routes/             auth, reports, zones, addresses, urbaniste (site des urbanistes)
+│       ├── middleware/         vérifie que l'utilisateur est connecté, ou qu'il est urbaniste
 │       ├── database/
 │       │   ├── pool.ts         connexion à PostgreSQL
 │       │   ├── migrations/     scripts SQL qui créent la base, dans l'ordre
-│       │   └── osm/            filtre Lua pour importer OpenStreetMap
+│       │   ├── scripts/        nettoyage d'une base installée avec les anciennes migrations
+│       │   └── osm/            filtres Lua pour importer OpenStreetMap
 │       ├── scripts/            import des adresses de Montréal
 │       └── types/
 └── mobile/                     application citoyenne
@@ -69,9 +97,17 @@ civalert-final/
         ├── hooks/
         ├── assets/             logo et dessins SVG
         └── theme.ts            couleurs et polices
+├── web/                        site des urbanistes
+│   └── src/
+│       ├── main.tsx            point de départ du site
+│       ├── App.tsx             menu et choix de la page
+│       ├── pages/              vue d'ensemble, carte, signalements, priorités, connexion
+│       ├── components/         menu, filtres, cartes de chiffres, graphes
+│       ├── services/api.ts     appels à l'API
+│       └── styles.css          couleurs et mise en page
 ```
 
-Les dossiers `node_modules`, `.expo`, `ios`, `android` et `server/uploads` sont générés automatiquement et ne sont pas versionnés.
+Les dossiers `node_modules`, `.expo`, `ios`, `android`, `web/dist` et `server/uploads` sont générés automatiquement et ne sont pas versionnés.
 
 ## Prérequis
 
@@ -123,7 +159,7 @@ osm2pgsql -d civalert -O flex -S server/src/database/osm/civalert.lua montreal.o
 
 Les fichiers `.pbf` ne sont pas versionnés, ils sont trop lourds.
 
-Appliquer ensuite les autres migrations, dans l'ordre. Les numéros 006, 011, 012 et 015 n'existent plus : les anciennes versions du formulaire ont été regroupées dans la migration 010, qui crée directement le formulaire actuel.
+Appliquer ensuite les autres migrations, dans l'ordre. Les numéros 006, 011, 012 et 015 n'existent plus, les anciennes versions du formulaire ont été regroupées dans la migration 010, qui crée directement le formulaire actuel. L'ancien formulaire reste visible dans l'historique git, avec l'étiquette `avant-nettoyage-migrations`.
 
 ```bash
 psql -d civalert -f server/src/database/migrations/005_zone_detection.sql
@@ -254,6 +290,24 @@ npx expo start --tunnel ngrok --clear
 
 L'adresse Cloudflare change à chaque lancement, il faut donc la mettre à jour dans `.env`. Les tunnels servent seulement au développement. Une version hébergée, testable sans tunnel, est en préparation.
 
+## 4. Site des urbanistes
+
+Le site a besoin du serveur. En développement, Vite envoie toutes les adresses `/api` au serveur sur le port 3001, il n'y a donc rien à configurer.
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Le site s'ouvre sur `http://localhost:5173`. Pour s'y connecter, il faut un compte créé dans l'application, puis lui donner le rôle urbaniste
+
+```bash
+psql -d civalert -c "UPDATE users SET role = 'urbanist' WHERE email = 'adresse@exemple.com';"
+```
+
+Un compte citoyen qui essaie de se connecter au site voit le message "Ce compte n'a pas accès au site des urbanistes".
+
 ## Vérifier le code
 
 ```bash
@@ -261,8 +315,12 @@ cd server
 npm run typecheck
 cd ../mobile
 npm run typecheck
+cd ../web
+npm run typecheck
 ```
 
 ## Sécurité
 
 Les fichiers `.env` contiennent le mot de passe de la base et le secret des sessions. Ils ne doivent jamais être ajoutés à git. Les photos envoyées par les utilisateurs (`server/uploads`) et les données importées (`server/data`, fichiers `.pbf`) ne sont pas versionnées non plus.
+
+Les routes du site des urbanistes (`/api/urbaniste/...`) répondent seulement aux comptes urbanistes connectés. Le rôle est relu dans la base à chaque demande, donc retirer l'accès à quelqu'un fonctionne tout de suite. Ces routes ne renvoient aucune information personnelle sur les citoyens, ni nom, ni courriel, ni description écrite.
