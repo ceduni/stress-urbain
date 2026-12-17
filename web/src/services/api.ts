@@ -140,3 +140,34 @@ export type ChartsData = {
 export function getCharts() {
   return apiRequest<ChartsData>('/api/urbaniste/graphes')
 }
+
+/* Score de priorité */
+
+export type PriorityLevel = 'critical' | 'serious' | 'moderate' | 'low'
+
+export type Priority = {
+  id: string
+  reference: string
+  categoryName: string
+  zoneName: string | null
+  place: string | null
+  status: ReportStatus
+  peopleCount: number
+  reportCount: number
+  firstReportedAt: string
+  lastReportedAt: string
+  sensitiveDistanceM: number | null
+  factors: {
+    frequency: number
+    intensity: number
+    persistence: number
+    vulnerability: number
+    proximity: number
+  }
+  score: number
+  level: PriorityLevel
+}
+
+export function getPriorities() {
+  return apiRequest<{ total: number; priorities: Priority[] }>('/api/urbaniste/priorites')
+}

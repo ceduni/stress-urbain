@@ -352,3 +352,194 @@ urbanisteRouter.get('/graphes', async (_request, response, next) => {
     next(error)
   }
 })
+
+/* -------------------------------------------------------------------------- */
+/*  Score de priorité                                                          */
+/* -------------------------------------------------------------------------- */
+//
+// Score = fréquence + intensité + persistance + vulnérabilité + proximité,
+// chaque facteur noté de 1 à 5, donc un total sur 25.
+// Il est calculé pour chaque problème encore ouvert (nouveau ou en cours),
+// c'est-à-dire un signalement d'origine et tous ses « moi aussi ».
+//
+//   Fréquence     nombre de personnes différentes
+//                 1 = 1, 2 = 2, 3 à 4 = 3, 5 à 9 = 4, 10 et plus = 5
+//   Intensité     stress moyen du groupe (de 1 à 5, avec une décimale)
+//   Persistance   temps entre le premier et le dernier signalement du groupe
+//                 moins d'une semaine = 1, moins d'un mois = 2, moins de 3 mois = 3,
+//                 moins de 6 mois = 4, 6 mois et plus = 5
+//   Vulnérabilité type de lieu (zone principale)
+//                 école ou garderie = 5, résidence pour aînés ou hôpital = 4,
+//                 station de transport = 3, piste cyclable = 2, parc ou rue résidentielle = 1
+//   Proximité     distance au lieu sensible le plus proche
+//                 (école, garderie, hôpital, clinique, résidence pour aînés)
+//                 moins de 50 m = 5, moins de 100 m = 4, moins de 200 m = 3,
+//                 moins de 500 m = 2, plus loin = 1
+//
+// Classes : 20 et plus = critique, 15 et plus = sérieux, 10 et plus = modéré, sinon faible.
+
+type PriorityRow = {
+  id: string
+  created_at: Date
+  category_name: string
+  zone_name: string | null
+  place: string | null
+  status: 'new' | 'in_progress'
+  people_count: string
+  report_count: string
+  average_stress: string
+  first_reported_at: Date
+  last_reported_at: Date
+  sensitive_distance_m: string | null
+  frequency: number
+  persistence: number
+  vulnerability: number
+  proximity: number
+}
+
+const priorityQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+})
+
+// GET /api/urbaniste/priorites
+// Les problèmes ouverts, du score le plus élevé au plus faible
+urbanisteRouter.get('/priorites', async (request, response, next) => {
+  try {
+    const { limit } = priorityQuerySchema.parse(request.query)
+
+    const result = await pool.query<PriorityRow>(
+      `
+        WITH groups AS (
+          SELECT
+            report.id,
+            report.created_at,
+            report.status,
+            report.location,
+            category.name AS category_name,
+            zone.name AS zone_name,
+            context.zone_code,
+            ${placeSelect},
+            grouped.people_count,
+            grouped.report_count,
+            grouped.average_stress,
+            grouped.first_reported_at,
+            grouped.last_reported_at,
+            (
+              -- Distance au lieu sensible le plus proche, cherché dans un rayon d'environ 500 m
+              SELECT MIN(ST_Distance(feature.geom::geography, report.location))
+              FROM osm_zone_features AS feature
+              WHERE ST_DWithin(feature.geom, report.location::geometry, 0.007)
+                AND (
+                  feature.amenity IN ('school', 'kindergarten', 'childcare', 'hospital', 'clinic', 'nursing_home')
+                  OR feature.healthcare IS NOT NULL
+                  OR feature.social_facility_for = 'senior'
+                )
+            ) AS sensitive_distance_m
+          FROM reports AS report
+          JOIN problem_categories AS category
+            ON category.code = report.category_code
+          LEFT JOIN report_zone_contexts AS context
+            ON context.report_id = report.id
+           AND context.is_primary = TRUE
+          LEFT JOIN zone_types AS zone
+            ON zone.code = context.zone_code
+          CROSS JOIN LATERAL (
+            SELECT
+              COUNT(DISTINCT member.user_id) AS people_count,
+              COUNT(*) AS report_count,
+              AVG(member.stress_level) AS average_stress,
+              MIN(member.created_at) AS first_reported_at,
+              MAX(member.created_at) AS last_reported_at
+            FROM reports AS member
+            WHERE member.id = report.id
+               OR member.joined_report_id = report.id
+          ) AS grouped
+          WHERE report.joined_report_id IS NULL
+            AND report.status IN ('new', 'in_progress')
+        )
+        SELECT
+          groups.*,
+
+          CASE
+            WHEN people_count >= 10 THEN 5
+            WHEN people_count >= 5 THEN 4
+            WHEN people_count >= 3 THEN 3
+            WHEN people_count = 2 THEN 2
+            ELSE 1
+          END AS frequency,
+
+          CASE
+            WHEN last_reported_at - first_reported_at >= INTERVAL '6 months' THEN 5
+            WHEN last_reported_at - first_reported_at >= INTERVAL '3 months' THEN 4
+            WHEN last_reported_at - first_reported_at >= INTERVAL '1 month' THEN 3
+            WHEN last_reported_at - first_reported_at >= INTERVAL '1 week' THEN 2
+            ELSE 1
+          END AS persistence,
+
+          CASE zone_code
+            WHEN 'school' THEN 5
+            WHEN 'daycare' THEN 5
+            WHEN 'senior_residence' THEN 4
+            WHEN 'health_facility' THEN 4
+            WHEN 'transit_station' THEN 3
+            WHEN 'bike_path' THEN 2
+            ELSE 1
+          END AS vulnerability,
+
+          CASE
+            WHEN sensitive_distance_m IS NULL THEN 1
+            WHEN sensitive_distance_m < 50 THEN 5
+            WHEN sensitive_distance_m < 100 THEN 4
+            WHEN sensitive_distance_m < 200 THEN 3
+            WHEN sensitive_distance_m < 500 THEN 2
+            ELSE 1
+          END AS proximity
+        FROM groups
+      `,
+    )
+
+    const priorities = result.rows
+      .map((row) => {
+        const intensity = Math.round(Number(row.average_stress) * 10) / 10
+        const score = Math.round((row.frequency + intensity + row.persistence + row.vulnerability + row.proximity) * 10) / 10
+
+        return {
+          id: row.id,
+          reference: formatReference(row.id, row.created_at),
+          categoryName: row.category_name,
+          zoneName: row.zone_name,
+          place: row.place,
+          status: row.status,
+          peopleCount: Number(row.people_count),
+          reportCount: Number(row.report_count),
+          firstReportedAt: row.first_reported_at,
+          lastReportedAt: row.last_reported_at,
+          sensitiveDistanceM: row.sensitive_distance_m === null ? null : Math.round(Number(row.sensitive_distance_m)),
+          factors: {
+            frequency: row.frequency,
+            intensity,
+            persistence: row.persistence,
+            vulnerability: row.vulnerability,
+            proximity: row.proximity,
+          },
+          score,
+          level: score >= 20 ? 'critical' : score >= 15 ? 'serious' : score >= 10 ? 'moderate' : 'low',
+        }
+      })
+      // Du score le plus élevé au plus faible, puis du plus récent au plus ancien
+      .sort(
+        (a, b) =>
+          b.score - a.score || new Date(b.lastReportedAt).getTime() - new Date(a.lastReportedAt).getTime(),
+      )
+
+    return response.json({
+      total: priorities.length,
+      priorities: priorities.slice(0, limit),
+    })
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      return response.status(400).json({ message: 'Paramètres invalides.' })
+    }
+    next(error)
+  }
+})

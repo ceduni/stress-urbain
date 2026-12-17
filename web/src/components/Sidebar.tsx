@@ -1,7 +1,7 @@
 // Menu à gauche, présent sur toutes les pages.
 // La page en cours est mise en évidence automatiquement par NavLink.
 
-import { LayoutGrid, List, LogOut, Map, MapPin } from 'lucide-react'
+import { Flag, LayoutGrid, List, LogOut, Map, MapPin } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
 import { useAuth } from './AuthContext'
@@ -11,6 +11,7 @@ const links = [
   { to: '/', label: 'Vue d’ensemble', Icon: LayoutGrid },
   { to: '/carte', label: 'Carte', Icon: Map },
   { to: '/signalements', label: 'Signalements', Icon: List },
+  { to: '/priorites', label: 'Priorités', Icon: Flag },
 ]
 
 export function Sidebar() {
