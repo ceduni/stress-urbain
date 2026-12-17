@@ -982,6 +982,7 @@ reportsRouter.get('/map', async (request, response, next) => {
       status: string
       created_at: Date
       is_mine: boolean
+      joined_report_id: string | null
     }>(
       `
         SELECT
@@ -995,7 +996,8 @@ reportsRouter.get('/map', async (request, response, next) => {
           report.stress_level,
           report.status,
           report.created_at,
-          (report.user_id = $5) AS is_mine
+          (report.user_id = $5) AS is_mine,
+          report.joined_report_id
 
         FROM reports AS report
 
@@ -1035,6 +1037,8 @@ reportsRouter.get('/map', async (request, response, next) => {
         status: report.status,
         createdAt: report.created_at,
         isMine: report.is_mine,
+        // Signalement d'origine pour un « moi aussi », pour que l'app les regroupe en une bulle
+        joinedReportId: report.joined_report_id,
       })),
     })
   } catch (error) {

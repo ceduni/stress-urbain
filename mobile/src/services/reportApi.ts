@@ -72,6 +72,8 @@ export type MapReport = {
   status: ReportStatus
   createdAt: string
   isMine: boolean
+  // Pour un « moi aussi », le signalement d'origine qu'il a rejoint
+  joinedReportId: string | null
 }
 
 // Filtres de la carte. Une valeur absente veut dire "pas de filtre".

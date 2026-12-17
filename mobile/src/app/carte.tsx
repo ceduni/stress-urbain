@@ -1,6 +1,9 @@
 // Onglet Carte, avec les signalements de tous les citoyens autour de soi.
 // Les signalements sont anonymes, on montre juste la catégorie, la zone, la date et le statut.
-// Orange pour mes signalements, bleu foncé pour ceux des autres.
+// Les signalements sont regroupés en bulles : un « moi aussi » va avec son signalement d'origine,
+// et les signalements du même problème à moins de 25 m sont réunis (voir services/mapGroups.ts).
+// Un petit chiffre sur la bulle montre combien de signalements elle contient.
+// Orange si un des signalements est le mien, bleu foncé sinon.
 // On peut filtrer par auteur, période, statut, zone et catégorie.
 // Sur iPhone la carte est Apple Maps, sur Android c'est Google Maps.
 
@@ -23,7 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { BottomNavigation } from '@/components/BottomNavigation'
 import { MascotCompanion } from '@/components/mascot/MascotCompanion'
 import { mascotLines, pick, type MascotLine } from '@/components/mascot/mascotMessages'
-import { getCategoryIcon } from '@/components/categoryIcons'
+import { ReportBubble } from '@/components/ReportBubble'
 import { ApiError } from '@/services/authApi'
 import {
   defaultMapFilters,
@@ -34,6 +37,7 @@ import {
   type MapFilters,
   type MapReport,
 } from '@/services/reportApi'
+import { groupMapReports, type MapGroup } from '@/services/mapGroups'
 import { getZoneCategories, type ProblemCategory } from '@/services/zoneApi'
 import { cardShadow, colors, fonts } from '@/theme'
 
@@ -107,7 +111,8 @@ export default function MapScreen() {
   const [isLoading, setIsLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [showsUserLocation, setShowsUserLocation] = useState(false)
-  const [selectedReport, setSelectedReport] = useState<MapReport | null>(null)
+  // Bulle choisie sur la carte (identifiant du signalement le plus ancien de la bulle)
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
 
   // Position actuelle de la carte. On la garde dans l'état et on la redonne à la carte
   // à chaque affichage. Sinon, sur iPhone, la carte revient à sa position de départ
@@ -150,11 +155,6 @@ export default function MapScreen() {
       setReports(result.reports)
       setIsLimited(result.isLimited)
       setErrorMessage('')
-
-      // Si le signalement sélectionné n'est plus dans la liste, on ferme sa carte
-      setSelectedReport((selected) =>
-        selected && result.reports.some((report) => report.id === selected.id) ? selected : null,
-      )
     } catch (error) {
       if (controller.signal.aborted) {
         return
@@ -292,10 +292,15 @@ export default function MapScreen() {
   }
 
   const cardBottom = Math.max(insets.bottom, 12) + 96
+  // Signalements regroupés en bulles : « moi aussi » et même problème à moins de 25 m.
+  // Si la bulle choisie n'est plus affichée (après un filtre ou un déplacement), sa carte se ferme.
+  const groups = useMemo(() => groupMapReports(reports), [reports])
+  const selectedGroup = groups.find((group) => group.id === selectedGroupId) ?? null
+
   const isEmpty = !isLoading && reports.length === 0 && errorMessage === ''
 
   // Ce que dit Noisette, selon ce qu'on voit sur la carte
-  const selectedIsMine = selectedReport?.isMine
+  const selectedIsMine = selectedGroup?.isMine
   const mascotLine = useMemo<MascotLine>(() => {
     if (selectedIsMine !== undefined) {
       return selectedIsMine
@@ -331,7 +336,7 @@ export default function MapScreen() {
         onPress={(event) => {
           // Un toucher sur un point ouvre sa carte, un toucher ailleurs la ferme
           if (event.nativeEvent.action !== 'marker-press') {
-            setSelectedReport(null)
+            setSelectedGroupId(null)
           }
         }}
         onRegionChangeComplete={(region) => {
@@ -345,12 +350,16 @@ export default function MapScreen() {
           requestTimer.current = setTimeout(() => void loadReports(region, filters), 400)
         }}
       >
-        {reports.map((report) => (
-          <ReportMarker
-            key={report.id}
-            report={report}
-            isSelected={selectedReport?.id === report.id}
-            onPress={() => setSelectedReport(report)}
+        {groups.map((group) => (
+          <ReportBubble
+            key={group.id}
+            latitude={group.latitude}
+            longitude={group.longitude}
+            categoryCode={group.categoryCode}
+            isMine={group.isMine}
+            isSelected={group.id === selectedGroupId}
+            count={group.reports.length}
+            onPress={() => setSelectedGroupId(group.id)}
           />
         ))}
       </MapView>
@@ -447,7 +456,7 @@ export default function MapScreen() {
         accessibilityRole="button"
         accessibilityLabel="Centrer sur ma position"
         onPress={() => void centerOnUser()}
-        style={[styles.locateButton, { bottom: cardBottom + (selectedReport ? 150 : 16) }]}
+        style={[styles.locateButton, { bottom: cardBottom + (selectedGroup ? 150 : 16) }]}
       >
         <LocateFixed size={22} color={colors.navy} />
       </Pressable>
@@ -455,19 +464,19 @@ export default function MapScreen() {
       {/* Noisette, en bas à gauche, au-dessus de la barre du bas */}
       {!filtersVisible && (
         <View
-          style={[styles.mascot, { bottom: cardBottom + (selectedReport ? 150 : 16) }]}
+          style={[styles.mascot, { bottom: cardBottom + (selectedGroup ? 150 : 16) }]}
           pointerEvents="box-none"
         >
           <MascotCompanion line={mascotLine} size={72} bubbleSide="right" autoHideMs={7000} />
         </View>
       )}
 
-      {/* Carte du signalement choisi sur la carte */}
-      {selectedReport && (
-        <SelectedReportCard
-          report={selectedReport}
+      {/* Carte de la bulle choisie sur la carte */}
+      {selectedGroup && (
+        <SelectedGroupCard
+          group={selectedGroup}
           bottom={cardBottom}
-          onClose={() => setSelectedReport(null)}
+          onClose={() => setSelectedGroupId(null)}
         />
       )}
 
@@ -682,69 +691,27 @@ function OptionChip({
   )
 }
 
-// Carte en bas de l'écran pour le signalement touché sur la carte.
-// Le lien vers le détail n'apparaît que pour mes propres signalements.
-// Marqueur de la carte avec l'icône de la catégorie du signalement.
-// Orange si c'est mon signalement, bleu foncé sinon. Plus grand s'il est sélectionné.
-function ReportMarker({
-  report,
-  isSelected,
-  onPress,
-}: {
-  report: MapReport
-  isSelected: boolean
-  onPress: () => void
-}) {
-  const Icon = getCategoryIcon(report.categoryCode)
-
-  // Sur iPhone, un marqueur dessiné à la main ralentit la carte s'il se redessine
-  // tout le temps. On le laisse se dessiner un court moment, puis on le fige.
-  const [tracksViewChanges, setTracksViewChanges] = useState(true)
-  useEffect(() => {
-    setTracksViewChanges(true)
-    const timer = setTimeout(() => setTracksViewChanges(false), 500)
-    return () => clearTimeout(timer)
-  }, [isSelected])
-
-  const size = isSelected ? 42 : 34
-  const background = report.isMine ? colors.orange : colors.navy
-
-  return (
-    <Marker
-      coordinate={{ latitude: report.latitude, longitude: report.longitude }}
-      anchor={{ x: 0.5, y: 1 }}
-      tracksViewChanges={tracksViewChanges}
-      onPress={(event) => {
-        event.stopPropagation()
-        onPress()
-      }}
-    >
-      <View style={styles.markerWrapper}>
-        <View
-          style={[
-            styles.markerBubble,
-            { width: size, height: size, borderRadius: size / 2, backgroundColor: background },
-          ]}
-        >
-          <Icon size={isSelected ? 22 : 18} color={colors.white} strokeWidth={2.2} />
-        </View>
-        <View style={[styles.markerTail, { borderTopColor: background }]} />
-      </View>
-    </Marker>
-  )
-}
-
-function SelectedReportCard({
-  report,
+// Carte en bas de l'écran pour la bulle choisie : le problème, la zone,
+// le nombre de signalements et le stress moyen.
+// Le lien vers le détail n'apparaît que si un des signalements de la bulle est le mien.
+function SelectedGroupCard({
+  group,
   bottom,
   onClose,
 }: {
-  report: MapReport
+  group: MapGroup
   bottom: number
   onClose: () => void
 }) {
-  const status = statusColors[report.status]
-  const levelColor = stressColors[report.stressLevel - 1] ?? colors.muted
+  const status = statusColors[group.status]
+  const count = group.reports.length
+  const roundedStress = Math.round(group.averageStress)
+  const levelColor = stressColors[roundedStress - 1] ?? colors.muted
+  // Stress affiché avec une décimale quand c'est une moyenne (3,7), sans décimale sinon
+  const stressText =
+    count > 1
+      ? `Stress moyen ${group.averageStress.toLocaleString('fr-CA', { maximumFractionDigits: 1 })}/5`
+      : `Stress ${roundedStress}/5`
 
   return (
     <View style={[styles.reportCard, { bottom }]}>
@@ -752,15 +719,19 @@ function SelectedReportCard({
         <View
           style={[
             styles.reportDot,
-            { backgroundColor: report.isMine ? colors.orange : colors.navy },
+            { backgroundColor: group.isMine ? colors.orange : colors.navy },
           ]}
         />
         <Text style={styles.reportOwner}>
-          {report.isMine ? 'Mon signalement' : 'Signalement anonyme'}
+          {count > 1
+            ? `${count} signalements${group.isMine ? ', dont le mien' : ''}`
+            : group.isMine
+              ? 'Mon signalement'
+              : 'Signalement anonyme'}
         </Text>
         <View style={[styles.statusBadge, { backgroundColor: status.background }]}>
           <Text style={[styles.statusText, { color: status.text }]}>
-            {statusLabels[report.status]}
+            {statusLabels[group.status]}
           </Text>
         </View>
         <Pressable
@@ -773,33 +744,29 @@ function SelectedReportCard({
         </Pressable>
       </View>
 
-      <Text style={styles.reportTitle}>{report.categoryName}</Text>
+      <Text style={styles.reportTitle}>{group.categoryName}</Text>
       <Text style={styles.reportMeta}>
-        {report.zoneName ?? 'Zone inconnue'} · {formatRelativeDate(report.createdAt)}
+        {group.zoneName ?? 'Zone inconnue'} · {formatRelativeDate(group.lastCreatedAt)}
       </Text>
 
       <View style={styles.reportBottom}>
-        <View
-          accessible
-          accessibilityLabel={`Stress ${report.stressLevel} sur 5`}
-          style={styles.stressRow}
-        >
+        <View accessible accessibilityLabel={stressText} style={styles.stressRow}>
           {stressColors.map((color, index) => (
             <View
               key={color}
               style={[
                 styles.stressBar,
-                { backgroundColor: index < report.stressLevel ? levelColor : colors.border },
+                { backgroundColor: index < roundedStress ? levelColor : colors.border },
               ]}
             />
           ))}
-          <Text style={styles.stressText}>Stress {report.stressLevel}/5</Text>
+          <Text style={styles.stressText}>{stressText}</Text>
         </View>
 
-        {report.isMine && (
+        {group.myReportId && (
           <Pressable
             accessibilityRole="button"
-            onPress={() => router.push(`/mes-signalements/${report.id}`)}
+            onPress={() => router.push(`/mes-signalements/${group.myReportId}`)}
             style={styles.reportLink}
           >
             <Text style={styles.reportLinkText}>Voir le détail</Text>
@@ -812,31 +779,7 @@ function SelectedReportCard({
 }
 
 const styles = StyleSheet.create({
-  markerWrapper: {
-    alignItems: 'center',
-    padding: 2,
-  },
-  markerBubble: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: colors.white,
-    shadowColor: '#000000',
-    shadowOpacity: 0.25,
-    shadowRadius: 3,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
-  },
-  markerTail: {
-    width: 0,
-    height: 0,
-    marginTop: -1,
-    borderLeftWidth: 6,
-    borderRightWidth: 6,
-    borderTopWidth: 8,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-  },
+
 
   screen: {
     flex: 1,
