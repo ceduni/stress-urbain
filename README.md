@@ -123,17 +123,28 @@ osm2pgsql -d civalert -O flex -S server/src/database/osm/civalert.lua montreal.o
 
 Les fichiers `.pbf` ne sont pas versionnés, ils sont trop lourds.
 
-Appliquer ensuite les autres migrations, dans l'ordre (il n'y a pas de migration 006)
+Appliquer ensuite les autres migrations, dans l'ordre. Les numéros 006, 011, 012 et 015 n'existent plus : les anciennes versions du formulaire ont été regroupées dans la migration 010, qui crée directement le formulaire actuel.
 
 ```bash
 psql -d civalert -f server/src/database/migrations/005_zone_detection.sql
 psql -d civalert -f server/src/database/migrations/007_create_addresses.sql
 psql -d civalert -f server/src/database/migrations/008_optimize_address_search.sql
 psql -d civalert -f server/src/database/migrations/009_distance_only_zone_detection.sql
-psql -d civalert -f server/src/database/migrations/010_report_questions.sql
-psql -d civalert -f server/src/database/migrations/011_report_questions_v2.sql
-psql -d civalert -f server/src/database/migrations/012_formulaire_allege.sql
+psql -d civalert -f server/src/database/migrations/010_formulaire.sql
 psql -d civalert -f server/src/database/migrations/013_moi_aussi.sql
+psql -d civalert -f server/src/database/migrations/016_role_urbaniste.sql
+```
+
+Pour une base installée avant ce regroupement (avec les anciennes migrations 010, 011, 012 et 015), lancer une seule fois le script de nettoyage, qui supprime les questions retirées
+
+```bash
+psql -d civalert -f server/src/database/scripts/nettoyage_formulaire.sql
+```
+
+La migration 016 ajoute un rôle aux comptes. Pour donner accès au site des urbanistes à un compte
+
+```bash
+psql -d civalert -c "UPDATE users SET role = 'urbanist' WHERE email = 'adresse@exemple.com';"
 ```
 
 ### Lieux nommés (recherche par nom)
