@@ -250,3 +250,105 @@ urbanisteRouter.get('/resume', async (_request, response, next) => {
     next(error)
   }
 })
+
+// GET /api/urbaniste/graphes
+// Les données des graphes de la Vue d'ensemble, toutes calculées en SQL :
+//   - weekly : nombre de signalements par semaine, sur les 12 dernières semaines
+//   - stressLevels : nombre de signalements pour chaque niveau de stress, de 1 à 5
+//   - byCategory : nombre de signalements et stress moyen par type de problème
+//   - byZone : nombre de signalements et stress moyen par type de lieu (zone principale)
+urbanisteRouter.get('/graphes', async (_request, response, next) => {
+  try {
+    const [weekly, stressLevels, byCategory, byZone] = await Promise.all([
+      // Les 12 semaines sont générées même s'il n'y a aucun signalement,
+      // pour que le graphe montre aussi les semaines à zéro
+      pool.query<{ week_start: Date; report_count: string }>(
+        `
+          SELECT
+            week.week_start,
+            COUNT(report.id) AS report_count
+          FROM generate_series(
+            date_trunc('week', NOW()) - INTERVAL '11 weeks',
+            date_trunc('week', NOW()),
+            INTERVAL '1 week'
+          ) AS week(week_start)
+          LEFT JOIN reports AS report
+            ON report.created_at >= week.week_start
+           AND report.created_at < week.week_start + INTERVAL '1 week'
+          GROUP BY week.week_start
+          ORDER BY week.week_start
+        `,
+      ),
+
+      pool.query<{ level: number; report_count: string }>(
+        `
+          SELECT
+            level,
+            COUNT(report.id) AS report_count
+          FROM generate_series(1, 5) AS level
+          LEFT JOIN reports AS report
+            ON report.stress_level = level
+          GROUP BY level
+          ORDER BY level
+        `,
+      ),
+
+      pool.query<{ name: string; report_count: string; average_stress: string }>(
+        `
+          SELECT
+            category.name,
+            COUNT(*) AS report_count,
+            AVG(report.stress_level) AS average_stress
+          FROM reports AS report
+          JOIN problem_categories AS category
+            ON category.code = report.category_code
+          GROUP BY category.name
+          ORDER BY average_stress DESC, report_count DESC
+        `,
+      ),
+
+      pool.query<{ name: string; report_count: string; average_stress: string }>(
+        `
+          SELECT
+            zone.name,
+            COUNT(*) AS report_count,
+            AVG(report.stress_level) AS average_stress
+          FROM reports AS report
+          JOIN report_zone_contexts AS context
+            ON context.report_id = report.id
+           AND context.is_primary = TRUE
+          JOIN zone_types AS zone
+            ON zone.code = context.zone_code
+          GROUP BY zone.name
+          ORDER BY average_stress DESC, report_count DESC
+        `,
+      ),
+    ])
+
+    // Moyenne arrondie à une décimale
+    const round = (value: string) => Math.round(Number(value) * 10) / 10
+
+    return response.json({
+      weekly: weekly.rows.map((row) => ({
+        weekStart: row.week_start,
+        reportCount: Number(row.report_count),
+      })),
+      stressLevels: stressLevels.rows.map((row) => ({
+        level: Number(row.level),
+        reportCount: Number(row.report_count),
+      })),
+      byCategory: byCategory.rows.map((row) => ({
+        name: row.name,
+        reportCount: Number(row.report_count),
+        averageStress: round(row.average_stress),
+      })),
+      byZone: byZone.rows.map((row) => ({
+        name: row.name,
+        reportCount: Number(row.report_count),
+        averageStress: round(row.average_stress),
+      })),
+    })
+  } catch (error) {
+    next(error)
+  }
+})

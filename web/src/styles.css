@@ -707,3 +707,44 @@ tr.group-open td {
 .members .joined {
   margin-left: 8px;
 }
+
+/* Graphes de la Vue d'ensemble */
+.charts-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.charts-row.wide {
+  grid-template-columns: 1.4fr 1fr;
+}
+
+.chart {
+  margin-top: 14px;
+}
+
+.chart-empty {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Bulle d'information au survol d'une barre */
+.recharts-default-tooltip {
+  border: 1px solid var(--line) !important;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+@media (max-width: 1000px) {
+  .charts-row,
+  .charts-row.wide {
+    grid-template-columns: 1fr;
+  }
+}

@@ -121,3 +121,22 @@ export type Summary = {
 export function getSummary() {
   return apiRequest<Summary>('/api/urbaniste/resume')
 }
+
+/* Données des graphes de la Vue d'ensemble */
+
+export type AverageByGroup = {
+  name: string
+  reportCount: number
+  averageStress: number
+}
+
+export type ChartsData = {
+  weekly: { weekStart: string; reportCount: number }[]
+  stressLevels: { level: number; reportCount: number }[]
+  byCategory: AverageByGroup[]
+  byZone: AverageByGroup[]
+}
+
+export function getCharts() {
+  return apiRequest<ChartsData>('/api/urbaniste/graphes')
+}
