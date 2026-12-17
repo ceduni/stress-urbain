@@ -10,12 +10,18 @@ export class ApiError extends Error {
   }
 }
 
-// Envoie une requête et renvoie la réponse en JSON, ou lance une ApiError
-async function apiRequest<T>(path: string): Promise<T> {
+// Envoie une requête et renvoie la réponse en JSON, ou lance une ApiError.
+// credentials: 'include' envoie le cookie de session, pour que le serveur sache qui est connecté.
+async function apiRequest<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
   let response: Response
 
   try {
-    response = await fetch(path, { credentials: 'include' })
+    response = await fetch(path, {
+      method: options.method ?? 'GET',
+      credentials: 'include',
+      headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    })
   } catch {
     throw new ApiError('Impossible de joindre le serveur. Est-il lancé ?', 0)
   }
@@ -68,4 +74,39 @@ export type MapReport = ReportListItem & {
 // Signalements avec leur position, pour la carte
 export function getMapReports() {
   return apiRequest<{ reports: MapReport[] }>('/api/urbaniste/carte')
+}
+
+/* Connexion des urbanistes */
+
+export type User = {
+  id: string
+  fullName: string
+  email: string
+  role: 'citizen' | 'urbanist'
+}
+
+// Personne connectée, ou erreur 401 si personne ne l'est
+export function getCurrentUser() {
+  return apiRequest<{ user: User }>('/api/auth/me')
+}
+
+export function login(email: string, password: string) {
+  return apiRequest<{ user: User }>('/api/auth/login', { method: 'POST', body: { email, password } })
+}
+
+export function logout() {
+  return apiRequest<{ message: string }>('/api/auth/logout', { method: 'POST' })
+}
+
+/* Chiffres clés de la Vue d'ensemble */
+
+export type Summary = {
+  reportCount: number
+  citizenCount: number
+  averageStress: number | null
+  highStressPercent: number | null
+}
+
+export function getSummary() {
+  return apiRequest<Summary>('/api/urbaniste/resume')
 }

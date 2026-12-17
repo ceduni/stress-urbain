@@ -59,6 +59,7 @@ type UserRow = {
   full_name: string
   email: string
   age_group: string
+  role: 'citizen' | 'urbanist'
   created_at: Date
 }
 
@@ -73,6 +74,8 @@ function formatUser(user: UserRow) {
     fullName: user.full_name,
     email: user.email,
     ageGroup: user.age_group,
+    // citizen pour les citoyens, urbanist pour les comptes du site des urbanistes
+    role: user.role,
     createdAt: user.created_at,
   }
 }
@@ -162,6 +165,7 @@ authRouter.post('/register', async (request, response, next) => {
           full_name,
           email,
           age_group,
+          role,
           created_at
       `,
       [fullName, email, passwordHash, ageGroup],
@@ -224,6 +228,7 @@ authRouter.post('/login', async (request, response, next) => {
           email,
           password_hash,
           age_group,
+          role,
           created_at
         FROM users
         WHERE email = $1
@@ -287,6 +292,7 @@ authRouter.get('/me', async (request, response, next) => {
           full_name,
           email,
           age_group,
+          role,
           created_at
         FROM users
         WHERE id = $1

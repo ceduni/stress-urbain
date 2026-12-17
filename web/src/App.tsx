@@ -1,14 +1,28 @@
 // Structure générale du site : le menu à gauche, et la page choisie à droite.
 // Chaque adresse (/, /carte, /signalements) affiche une page différente.
+// Tant qu'aucun urbaniste n'est connecté, on affiche seulement la page de connexion.
 
 import { Navigate, Route, Routes } from 'react-router-dom'
 
+import { useAuth } from './components/AuthContext'
 import { Sidebar } from './components/Sidebar'
 import { CartePage } from './pages/CartePage'
+import { ConnexionPage } from './pages/ConnexionPage'
 import { SignalementsPage } from './pages/SignalementsPage'
 import { VueEnsemblePage } from './pages/VueEnsemblePage'
 
 export function App() {
+  const { user, isLoading } = useAuth()
+
+  // On attend de savoir si quelqu'un est déjà connecté
+  if (isLoading) {
+    return <div className="login-screen" />
+  }
+
+  if (!user) {
+    return <ConnexionPage />
+  }
+
   return (
     <div className="layout">
       <Sidebar />

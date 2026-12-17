@@ -419,3 +419,172 @@ td.strong {
 .map-panel-empty span {
   font-size: 12.5px;
 }
+
+/* Urbaniste connecté, en bas du menu */
+.sidebar-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-top: 1px solid #23325c;
+}
+
+.sidebar-avatar {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--orange);
+  color: var(--navy);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.sidebar-user-name {
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logout-button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--menu-muted);
+  cursor: pointer;
+}
+
+.logout-button:hover {
+  background: #17254a;
+  color: #fff;
+}
+
+/* Page de connexion */
+.login-screen {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background: var(--navy);
+}
+
+.login-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-width: 400px;
+  padding: 32px;
+  border-radius: 22px;
+  background: #fff;
+}
+
+.login-brand {
+  padding: 0 0 10px;
+  color: var(--navy);
+}
+
+.login-title {
+  font-family: 'Baloo 2', sans-serif;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.login-subtitle {
+  margin-top: -8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--navy);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.field input {
+  height: 46px;
+  padding: 0 14px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 15px;
+}
+
+.field input:focus {
+  border-color: var(--orange);
+  outline: none;
+}
+
+.login-error {
+  color: #c2303f;
+  font-size: 13.5px;
+}
+
+.login-button {
+  height: 48px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--orange);
+  color: var(--navy);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.login-button:disabled {
+  opacity: 0.6;
+}
+
+/* Chiffres clés de la Vue d'ensemble */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+}
+
+.kpi-label {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.kpi-value {
+  margin-top: 6px;
+  font-family: 'Baloo 2', sans-serif;
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.kpi-unit {
+  color: var(--muted);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.page-error {
+  color: #c2303f;
+  font-size: 14px;
+}
+
+@media (max-width: 1000px) {
+  .kpi-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}

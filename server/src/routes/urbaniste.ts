@@ -1,25 +1,17 @@
 // Routes utilisées par le site des urbanistes (dossier web/).
-//
-// IMPORTANT : la connexion des urbanistes n'existe pas encore (étape 3).
-// En attendant, ces routes ne fonctionnent qu'en développement, sur l'ordinateur,
-// et elles ne renvoient aucune information personnelle (ni nom, ni courriel,
-// ni description écrite par le citoyen).
+// Elles sont réservées aux comptes urbanistes connectés (voir requireUrbanist).
+// Elles ne renvoient aucune information personnelle sur les citoyens
+// (ni nom, ni courriel, ni description écrite).
 
 import { Router } from 'express'
 import { z } from 'zod'
 
 import { pool } from '../database/pool.js'
+import { requireUrbanist } from '../middleware/requireUrbanist.js'
 
 export const urbanisteRouter = Router()
 
-// Bloque ces routes une fois le site hébergé, tant que la connexion n'est pas faite
-urbanisteRouter.use((_request, response, next) => {
-  if (process.env.NODE_ENV === 'production') {
-    response.status(403).json({ message: 'Accès réservé aux urbanistes.' })
-    return
-  }
-  next()
-})
+urbanisteRouter.use(requireUrbanist)
 
 type ReportRow = {
   id: string
@@ -179,6 +171,49 @@ urbanisteRouter.get('/carte', async (_request, response, next) => {
         latitude: Number(report.latitude),
         longitude: Number(report.longitude),
       })),
+    })
+  } catch (error) {
+    next(error)
+  }
+})
+
+// GET /api/urbaniste/resume
+// Les 4 chiffres clés de la Vue d'ensemble, calculés sur tous les signalements :
+//   - le nombre de signalements
+//   - le nombre de citoyens différents qui ont signalé
+//   - le stress moyen (moyenne des niveaux de 1 à 5)
+//   - la part des signalements aux niveaux 4 et 5 (très ou extrêmement stressés)
+urbanisteRouter.get('/resume', async (_request, response, next) => {
+  try {
+    const result = await pool.query<{
+      report_count: string
+      citizen_count: string
+      average_stress: string | null
+      high_stress_count: string
+    }>(
+      `
+        SELECT
+          COUNT(*) AS report_count,
+          COUNT(DISTINCT user_id) AS citizen_count,
+          AVG(stress_level) AS average_stress,
+          COUNT(*) FILTER (WHERE stress_level >= 4) AS high_stress_count
+        FROM reports
+      `,
+    )
+
+    const row = result.rows[0]
+    const reportCount = Number(row?.report_count ?? 0)
+    const highStressCount = Number(row?.high_stress_count ?? 0)
+
+    return response.json({
+      reportCount,
+      citizenCount: Number(row?.citizen_count ?? 0),
+      // Arrondi à une décimale, ou null s'il n'y a encore aucun signalement
+      averageStress: row?.average_stress === null || row?.average_stress === undefined
+        ? null
+        : Math.round(Number(row.average_stress) * 10) / 10,
+      // Pourcentage arrondi à l'unité
+      highStressPercent: reportCount === 0 ? null : Math.round((highStressCount / reportCount) * 100),
     })
   } catch (error) {
     next(error)

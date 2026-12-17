@@ -1,9 +1,10 @@
 // Menu à gauche, présent sur toutes les pages.
 // La page en cours est mise en évidence automatiquement par NavLink.
 
-import { LayoutGrid, List, Map, MapPin } from 'lucide-react'
+import { LayoutGrid, List, LogOut, Map, MapPin } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
+import { useAuth } from './AuthContext'
 import { ServerStatus } from './ServerStatus'
 
 const links = [
@@ -13,6 +14,8 @@ const links = [
 ]
 
 export function Sidebar() {
+  const { user, logout } = useAuth()
+
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -40,6 +43,15 @@ export function Sidebar() {
       </nav>
 
       <ServerStatus />
+
+      {/* Urbaniste connecté et bouton de déconnexion */}
+      <div className="sidebar-user">
+        <div className="sidebar-avatar">{user?.fullName.charAt(0).toUpperCase()}</div>
+        <div className="sidebar-user-name">{user?.fullName}</div>
+        <button type="button" className="logout-button" onClick={() => void logout()} title="Se déconnecter">
+          <LogOut size={18} />
+        </button>
+      </div>
     </aside>
   )
 }
