@@ -1,11 +1,13 @@
-// Signalements : la liste de tous les signalements, sous forme de tableau,
-// 20 par page. Les données viennent du serveur, sans calcul.
+// Signalements : un tableau avec une ligne par groupe (signalement d'origine et ses « moi aussi »),
+// 20 groupes par page. La flèche d'une ligne affiche chaque personne du groupe
+// avec son propre niveau de stress.
 
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 
 import { PageHeader } from '../components/PageHeader'
-import { StressCell } from '../components/StressCell'
 import { StatusPill } from '../components/StatusPill'
+import { AverageStressCell, StressCell } from '../components/StressCell'
 import { ApiError, getReports, type ReportListResponse } from '../services/api'
 
 const pageSize = 20
@@ -22,6 +24,8 @@ export function SignalementsPage() {
   const [data, setData] = useState<ReportListResponse | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState('')
+  // Groupes dont le détail est ouvert
+  const [openIds, setOpenIds] = useState<string[]>([])
 
   // Recharge la liste à chaque changement de page
   useEffect(() => {
@@ -47,6 +51,10 @@ export function SignalementsPage() {
     }
   }, [page])
 
+  function toggle(id: string) {
+    setOpenIds((ids) => (ids.includes(id) ? ids.filter((openId) => openId !== id) : [...ids, id]))
+  }
+
   const total = data?.total ?? 0
   const lastPage = Math.max(1, Math.ceil(total / pageSize))
   const firstShown = total === 0 ? 0 : (page - 1) * pageSize + 1
@@ -57,7 +65,9 @@ export function SignalementsPage() {
       <PageHeader
         title="Signalements"
         subtitle={
-          data ? `${total} signalements, du plus récent au plus ancien` : 'Du plus récent au plus ancien'
+          data
+            ? `${data.reportTotal} signalements regroupés en ${total} problèmes, du plus récent au plus ancien`
+            : 'Du plus récent au plus ancien'
         }
       />
 
@@ -72,34 +82,77 @@ export function SignalementsPage() {
           <table className={isLoading ? 'loading' : undefined}>
             <thead>
               <tr>
-                <th>Date</th>
+                <th>Dernier signalement</th>
                 <th>Référence</th>
                 <th>Problème</th>
                 <th>Zone</th>
                 <th>Lieu</th>
+                <th>Personnes</th>
                 <th>Stress</th>
                 <th>Statut</th>
+                <th aria-label="Détail" />
               </tr>
             </thead>
             <tbody>
-              {data?.reports.map((report) => (
-                <tr key={report.id}>
-                  <td>{dateFormat.format(new Date(report.createdAt))}</td>
-                  <td className="strong">
-                    #{report.reference}
-                    {report.isJoined && <span className="joined">Moi aussi</span>}
-                  </td>
-                  <td>{report.categoryName}</td>
-                  <td>{report.zoneName ?? '—'}</td>
-                  <td>{report.place ?? '—'}</td>
-                  <td>
-                    <StressCell level={report.stressLevel} />
-                  </td>
-                  <td>
-                    <StatusPill status={report.status} />
-                  </td>
-                </tr>
-              ))}
+              {data?.groups.map((group) => {
+                const isOpen = openIds.includes(group.id)
+                const hasMembers = group.reportCount > 1
+
+                return (
+                  <Fragment key={group.id}>
+                    <tr className={isOpen ? 'group-open' : undefined}>
+                      <td>{dateFormat.format(new Date(group.lastReportedAt))}</td>
+                      <td className="strong">#{group.reference}</td>
+                      <td>{group.categoryName}</td>
+                      <td>{group.zoneName ?? '—'}</td>
+                      <td>{group.place ?? '—'}</td>
+                      <td>
+                        <span className={hasMembers ? 'people-count many' : 'people-count'}>
+                          {group.peopleCount}
+                        </span>
+                      </td>
+                      <td>
+                        <AverageStressCell average={group.averageStress} count={group.reportCount} />
+                      </td>
+                      <td>
+                        <StatusPill status={group.status} />
+                      </td>
+                      <td>
+                        {hasMembers && (
+                          <button
+                            type="button"
+                            className={isOpen ? 'expand-button open' : 'expand-button'}
+                            aria-expanded={isOpen}
+                            aria-label={isOpen ? 'Masquer les personnes' : 'Voir chaque personne'}
+                            onClick={() => toggle(group.id)}
+                          >
+                            <ChevronDown size={18} />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+
+                    {/* Détail : chaque signalement du groupe avec son propre stress */}
+                    {isOpen &&
+                      group.members.map((member) => (
+                        <tr key={member.id} className="member-row">
+                          <td>{dateFormat.format(new Date(member.createdAt))}</td>
+                          <td>#{member.reference}</td>
+                          <td colSpan={4}>
+                            {member.isJoined ? (
+                              <span className="joined">Moi aussi</span>
+                            ) : (
+                              <span className="origin">Signalement d’origine</span>
+                            )}
+                          </td>
+                          <td colSpan={3}>
+                            <StressCell level={member.stressLevel} />
+                          </td>
+                        </tr>
+                      ))}
+                  </Fragment>
+                )
+              })}
             </tbody>
           </table>
         )}
@@ -108,7 +161,7 @@ export function SignalementsPage() {
       {total > 0 && (
         <div className="pagination">
           <span>
-            {firstShown} à {lastShown} sur {total}
+            {firstShown} à {lastShown} sur {total} problèmes
           </span>
           <div className="pagination-buttons">
             <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>

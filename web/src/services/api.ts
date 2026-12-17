@@ -42,38 +42,49 @@ export function getServerHealth() {
 
 export type ReportStatus = 'new' | 'in_progress' | 'resolved' | 'rejected'
 
-export type ReportListItem = {
+// Un signalement à l'intérieur d'un groupe, avec son propre niveau de stress
+export type GroupMember = {
   id: string
   reference: string
   createdAt: string
+  stressLevel: number
+  isJoined: boolean
+}
+
+// Un groupe = un signalement d'origine et tous les « moi aussi » qui l'ont rejoint
+export type ReportGroup = {
+  id: string
+  reference: string
+  createdAt: string
+  lastReportedAt: string
   categoryName: string
   zoneName: string | null
   place: string | null
-  stressLevel: number
   status: ReportStatus
-  isJoined: boolean
+  latitude: number
+  longitude: number
+  reportCount: number
+  peopleCount: number
+  averageStress: number
+  members: GroupMember[]
 }
 
 export type ReportListResponse = {
   total: number
+  reportTotal: number
   page: number
   limit: number
-  reports: ReportListItem[]
+  groups: ReportGroup[]
 }
 
-// Liste des signalements, page par page, du plus récent au plus ancien
+// Groupes de signalements, page par page, du plus récemment signalé au plus ancien
 export function getReports(page: number, limit: number) {
   return apiRequest<ReportListResponse>(`/api/urbaniste/signalements?page=${page}&limit=${limit}`)
 }
 
-export type MapReport = ReportListItem & {
-  latitude: number
-  longitude: number
-}
-
-// Signalements avec leur position, pour la carte
-export function getMapReports() {
-  return apiRequest<{ reports: MapReport[] }>('/api/urbaniste/carte')
+// Groupes de signalements avec leur position, pour la carte
+export function getMapGroups() {
+  return apiRequest<{ groups: ReportGroup[] }>('/api/urbaniste/carte')
 }
 
 /* Connexion des urbanistes */

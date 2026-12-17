@@ -13,15 +13,22 @@ export const urbanisteRouter = Router()
 
 urbanisteRouter.use(requireUrbanist)
 
-type ReportRow = {
+// Un groupe = un signalement d'origine et tous les « moi aussi » qui l'ont rejoint.
+// Les « moi aussi » pointent toujours vers le signalement d'origine (joined_report_id).
+type GroupRow = {
   id: string
   created_at: Date
   category_name: string
   zone_name: string | null
   place: string | null
-  stress_level: number
   status: 'new' | 'in_progress' | 'resolved' | 'rejected'
-  joined_report_id: string | null
+  latitude: number
+  longitude: number
+  report_count: string
+  people_count: string
+  average_stress: string
+  last_reported_at: Date
+  members: { id: string; createdAt: string; stressLevel: number; isJoined: boolean }[]
 }
 
 // Numéro affiché, par exemple SIG-2026-0042 (même format que dans l'app)
@@ -57,61 +64,122 @@ const placeSelect = `
   ) AS place
 `
 
+// Requête commune : un groupe par signalement d'origine, avec ses calculs simples
+//   - report_count : nombre de signalements dans le groupe (origine + « moi aussi »)
+//   - people_count : nombre de personnes différentes
+//   - average_stress : moyenne des niveaux de stress de tout le groupe
+//   - last_reported_at : date du signalement le plus récent du groupe
+//   - members : chaque signalement du groupe, avec son propre niveau de stress
+const groupSelect = `
+  SELECT
+    report.id,
+    report.created_at,
+    category.name AS category_name,
+    zone.name AS zone_name,
+    ${placeSelect},
+    report.status,
+    ST_Y(report.location::geometry) AS latitude,
+    ST_X(report.location::geometry) AS longitude,
+    grouped.report_count,
+    grouped.people_count,
+    grouped.average_stress,
+    grouped.last_reported_at,
+    grouped.members
+  FROM reports AS report
+  JOIN problem_categories AS category
+    ON category.code = report.category_code
+  LEFT JOIN report_zone_contexts AS context
+    ON context.report_id = report.id
+   AND context.is_primary = TRUE
+  LEFT JOIN zone_types AS zone
+    ON zone.code = context.zone_code
+  CROSS JOIN LATERAL (
+    SELECT
+      COUNT(*) AS report_count,
+      COUNT(DISTINCT member.user_id) AS people_count,
+      AVG(member.stress_level) AS average_stress,
+      MAX(member.created_at) AS last_reported_at,
+      json_agg(
+        json_build_object(
+          'id', member.id,
+          'createdAt', member.created_at,
+          'stressLevel', member.stress_level,
+          'isJoined', member.joined_report_id IS NOT NULL
+        )
+        ORDER BY member.created_at
+      ) AS members
+    FROM reports AS member
+    WHERE member.id = report.id
+       OR member.joined_report_id = report.id
+  ) AS grouped
+  WHERE report.joined_report_id IS NULL
+`
+
+// Met un groupe au format envoyé au site
+function formatGroup(group: GroupRow) {
+  return {
+    id: group.id,
+    reference: formatReference(group.id, group.created_at),
+    createdAt: group.created_at,
+    lastReportedAt: group.last_reported_at,
+    categoryName: group.category_name,
+    zoneName: group.zone_name,
+    place: group.place,
+    status: group.status,
+    latitude: Number(group.latitude),
+    longitude: Number(group.longitude),
+    reportCount: Number(group.report_count),
+    peopleCount: Number(group.people_count),
+    // Arrondi à une décimale
+    averageStress: Math.round(Number(group.average_stress) * 10) / 10,
+    members: group.members.map((member) => ({
+      id: String(member.id),
+      reference: formatReference(String(member.id), new Date(member.createdAt)),
+      createdAt: member.createdAt,
+      stressLevel: member.stressLevel,
+      isJoined: member.isJoined,
+    })),
+  }
+}
+
 const listQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
 })
 
 // GET /api/urbaniste/signalements?page=1&limit=20
-// Tous les signalements, du plus récent au plus ancien, page par page.
+// Les groupes de signalements (origine + « moi aussi »), page par page,
+// du plus récemment signalé au plus ancien.
 urbanisteRouter.get('/signalements', async (request, response, next) => {
   try {
     const { page, limit } = listQuerySchema.parse(request.query)
     const offset = (page - 1) * limit
 
-    const [reports, total] = await Promise.all([
-      pool.query<ReportRow>(
+    const [groups, total] = await Promise.all([
+      pool.query<GroupRow>(
         `
-          SELECT
-            report.id,
-            report.created_at,
-            category.name AS category_name,
-            zone.name AS zone_name,
-            ${placeSelect},
-            report.stress_level,
-            report.status,
-            report.joined_report_id
-          FROM reports AS report
-          JOIN problem_categories AS category
-            ON category.code = report.category_code
-          LEFT JOIN report_zone_contexts AS context
-            ON context.report_id = report.id
-           AND context.is_primary = TRUE
-          LEFT JOIN zone_types AS zone
-            ON zone.code = context.zone_code
-          ORDER BY report.created_at DESC
+          ${groupSelect}
+          ORDER BY grouped.last_reported_at DESC
           LIMIT $1 OFFSET $2
         `,
         [limit, offset],
       ),
-      pool.query<{ count: string }>('SELECT COUNT(*) AS count FROM reports'),
+      pool.query<{ group_count: string; report_count: string }>(
+        `
+          SELECT
+            COUNT(*) FILTER (WHERE joined_report_id IS NULL) AS group_count,
+            COUNT(*) AS report_count
+          FROM reports
+        `,
+      ),
     ])
 
     return response.json({
-      total: Number(total.rows[0]?.count ?? 0),
+      total: Number(total.rows[0]?.group_count ?? 0),
+      reportTotal: Number(total.rows[0]?.report_count ?? 0),
       page,
       limit,
-      reports: reports.rows.map((report) => ({
-        id: report.id,
-        reference: formatReference(report.id, report.created_at),
-        createdAt: report.created_at,
-        categoryName: report.category_name,
-        zoneName: report.zone_name,
-        place: report.place,
-        stressLevel: report.stress_level,
-        status: report.status,
-        isJoined: report.joined_report_id !== null,
-      })),
+      groups: groups.rows.map(formatGroup),
     })
   } catch (error) {
     if (error instanceof z.ZodError) {
@@ -121,57 +189,20 @@ urbanisteRouter.get('/signalements', async (request, response, next) => {
   }
 })
 
-type MapReportRow = ReportRow & {
-  latitude: number
-  longitude: number
-}
-
 // GET /api/urbaniste/carte
-// Tous les signalements avec leur position, pour les afficher en points sur la carte.
-// On limite à 2000 points pour garder la carte rapide.
+// Tous les groupes avec leur position (celle du signalement d'origine), pour la carte.
+// On limite à 2000 groupes pour garder la carte rapide.
 urbanisteRouter.get('/carte', async (_request, response, next) => {
   try {
-    const result = await pool.query<MapReportRow>(
+    const result = await pool.query<GroupRow>(
       `
-        SELECT
-          report.id,
-          report.created_at,
-          category.name AS category_name,
-          zone.name AS zone_name,
-          ${placeSelect},
-          report.stress_level,
-          report.status,
-          report.joined_report_id,
-          ST_Y(report.location::geometry) AS latitude,
-          ST_X(report.location::geometry) AS longitude
-        FROM reports AS report
-        JOIN problem_categories AS category
-          ON category.code = report.category_code
-        LEFT JOIN report_zone_contexts AS context
-          ON context.report_id = report.id
-         AND context.is_primary = TRUE
-        LEFT JOIN zone_types AS zone
-          ON zone.code = context.zone_code
-        ORDER BY report.created_at DESC
+        ${groupSelect}
+        ORDER BY grouped.last_reported_at DESC
         LIMIT 2000
       `,
     )
 
-    return response.json({
-      reports: result.rows.map((report) => ({
-        id: report.id,
-        reference: formatReference(report.id, report.created_at),
-        createdAt: report.created_at,
-        categoryName: report.category_name,
-        zoneName: report.zone_name,
-        place: report.place,
-        stressLevel: report.stress_level,
-        status: report.status,
-        isJoined: report.joined_report_id !== null,
-        latitude: Number(report.latitude),
-        longitude: Number(report.longitude),
-      })),
-    })
+    return response.json({ groups: result.rows.map(formatGroup) })
   } catch (error) {
     next(error)
   }

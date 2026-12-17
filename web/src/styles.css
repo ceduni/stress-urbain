@@ -395,7 +395,7 @@ td.strong {
 
 .details {
   display: grid;
-  grid-template-columns: 70px 1fr;
+  grid-template-columns: 84px 1fr;
   row-gap: 12px;
   margin-top: 18px;
   font-size: 13.5px;
@@ -587,4 +587,123 @@ td.strong {
   .kpi-grid {
     grid-template-columns: 1fr 1fr;
   }
+}
+
+/* Groupes de signalements (origine et « moi aussi ») */
+.people-count {
+  display: inline-grid;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  place-items: center;
+  border-radius: 13px;
+  background: var(--soft);
+  font-weight: 700;
+}
+
+.people-count.many {
+  background: var(--navy);
+  color: #fff;
+}
+
+.expand-button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 0;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--navy);
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+
+.expand-button.open {
+  transform: rotate(180deg);
+}
+
+tr.group-open td {
+  background: #fbf8f2;
+}
+
+.member-row td {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background: #fbf8f2;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.member-row .stress-cell {
+  color: var(--navy);
+}
+
+.origin {
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #e8f1fc;
+  color: #2f5da8;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.member-row .joined {
+  margin-left: 0;
+}
+
+/* Points de la carte */
+.group-marker div {
+  display: grid;
+  box-sizing: border-box;
+  place-items: center;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 25%);
+  color: #0e1b3c;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Liste des signalements d'un groupe, dans le panneau de la carte */
+.members-title {
+  margin-top: 22px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.members {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.members li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding: 10px 0;
+  border-top: 1px solid #f0ebe0;
+  font-size: 13px;
+}
+
+.member-date {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.members .joined {
+  white-space: nowrap;
+}
+
+.members .stress-cell {
+  margin-left: auto;
+}
+
+.members .joined {
+  margin-left: 8px;
 }
