@@ -5,6 +5,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 
+import { FilterBar } from '../components/FilterBar'
+import { useFilters } from '../components/FiltersContext'
 import { PageHeader } from '../components/PageHeader'
 import { StatusPill } from '../components/StatusPill'
 import { AverageStressCell, StressCell } from '../components/StressCell'
@@ -26,14 +28,20 @@ export function SignalementsPage() {
   const [errorMessage, setErrorMessage] = useState('')
   // Groupes dont le détail est ouvert
   const [openIds, setOpenIds] = useState<string[]>([])
+  const { filters } = useFilters()
 
-  // Recharge la liste à chaque changement de page
+  // Quand un filtre change, on revient à la première page
+  useEffect(() => {
+    setPage(1)
+  }, [filters])
+
+  // Recharge la liste à chaque changement de page ou de filtre
   useEffect(() => {
     let isCancelled = false
     setIsLoading(true)
     setErrorMessage('')
 
-    getReports(page, pageSize)
+    getReports(page, pageSize, filters)
       .then((response) => {
         if (!isCancelled) setData(response)
       })
@@ -49,7 +57,7 @@ export function SignalementsPage() {
     return () => {
       isCancelled = true
     }
-  }, [page])
+  }, [page, filters])
 
   function toggle(id: string) {
     setOpenIds((ids) => (ids.includes(id) ? ids.filter((openId) => openId !== id) : [...ids, id]))
@@ -69,7 +77,9 @@ export function SignalementsPage() {
             ? `${data.reportTotal} signalements regroupés en ${total} problèmes, du plus récent au plus ancien`
             : 'Du plus récent au plus ancien'
         }
-      />
+      >
+        <FilterBar />
+      </PageHeader>
 
       <section className="card table-card">
         {errorMessage ? (
@@ -77,7 +87,7 @@ export function SignalementsPage() {
         ) : isLoading && !data ? (
           <div className="table-message">Chargement des signalements…</div>
         ) : total === 0 ? (
-          <div className="table-message">Aucun signalement pour le moment.</div>
+          <div className="table-message">Aucun signalement avec ces filtres.</div>
         ) : (
           <table className={isLoading ? 'loading' : undefined}>
             <thead>

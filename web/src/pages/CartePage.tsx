@@ -1,6 +1,7 @@
-// Carte : un point par groupe (signalement d'origine et ses « moi aussi »), sur une carte de Montréal.
-// La couleur suit le stress moyen du groupe, et le chiffre au centre montre le nombre de personnes.
-// En cliquant sur un point, le détail du groupe s'affiche dans le panneau de droite.
+// Carte : un point par lieu, sur une carte de Montréal. Un lieu réunit les signalements
+// du même type de problème à moins de 25 m les uns des autres, « moi aussi » compris.
+// La couleur suit le stress moyen, et le chiffre au centre montre le nombre de personnes.
+// En cliquant sur un point, le détail du lieu s'affiche dans le panneau de droite.
 
 import 'leaflet/dist/leaflet.css'
 
@@ -8,6 +9,8 @@ import L from 'leaflet'
 import { useEffect, useState } from 'react'
 import { MapContainer, Marker, TileLayer } from 'react-leaflet'
 
+import { FilterBar } from '../components/FilterBar'
+import { useFilters } from '../components/FiltersContext'
 import { PageHeader } from '../components/PageHeader'
 import { StatusPill } from '../components/StatusPill'
 import { AverageStressCell, StressCell, stressColors, stressNames } from '../components/StressCell'
@@ -42,14 +45,17 @@ export function CartePage() {
   const [groups, setGroups] = useState<ReportGroup[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState('')
+  const { filters } = useFilters()
 
+  // Recharge les points à chaque changement de filtre
   useEffect(() => {
-    getMapGroups()
+    setErrorMessage('')
+    getMapGroups(filters)
       .then((response) => setGroups(response.groups))
       .catch((error) =>
         setErrorMessage(error instanceof ApiError ? error.message : 'Erreur inattendue.'),
       )
-  }, [])
+  }, [filters])
 
   const selected = groups.find((group) => group.id === selectedId) ?? null
 
@@ -57,8 +63,10 @@ export function CartePage() {
     <>
       <PageHeader
         title="Carte des signalements"
-        subtitle="Chaque point regroupe un signalement et ses « moi aussi ». Sa couleur montre le stress moyen."
-      />
+        subtitle="Chaque point regroupe les signalements du même problème à moins de 25 m. Sa couleur montre le stress moyen."
+      >
+        <FilterBar />
+      </PageHeader>
 
       <div className="map-layout">
         <section className="card map-card">
@@ -98,7 +106,7 @@ export function CartePage() {
         <aside className="card map-panel">
           {selected ? (
             <>
-              <p className="card-hint">Problème sélectionné</p>
+              <p className="card-hint">Lieu sélectionné</p>
               <h2 className="map-panel-title">{selected.categoryName}</h2>
               <p className="card-hint">#{selected.reference}</p>
 
@@ -109,6 +117,12 @@ export function CartePage() {
                 <dd>{selected.zoneName ?? '—'}</dd>
                 <dt>Personnes</dt>
                 <dd>{selected.peopleCount}</dd>
+                {selected.problemCount > 1 && (
+                  <>
+                    <dt>Regroupe</dt>
+                    <dd>{selected.problemCount} signalements proches, avec leurs « moi aussi »</dd>
+                  </>
+                )}
                 <dt>Stress</dt>
                 <dd>
                   <AverageStressCell average={selected.averageStress} count={selected.reportCount} />
@@ -137,8 +151,8 @@ export function CartePage() {
             </>
           ) : (
             <div className="map-panel-empty">
-              Cliquez sur un point de la carte pour voir le problème.
-              <span>{groups.length} problèmes affichés</span>
+              Cliquez sur un point de la carte pour voir le lieu.
+              <span>{groups.length} lieux affichés</span>
             </div>
           )}
         </aside>

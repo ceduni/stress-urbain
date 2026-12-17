@@ -14,12 +14,15 @@ import { BrowserRouter } from 'react-router-dom'
 
 import { App } from './App'
 import { AuthProvider } from './components/AuthContext'
+import { FiltersProvider } from './components/FiltersContext'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <AuthProvider>
-        <App />
+        <FiltersProvider>
+          <App />
+        </FiltersProvider>
       </AuthProvider>
     </BrowserRouter>
   </StrictMode>,

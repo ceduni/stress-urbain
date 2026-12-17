@@ -1,10 +1,13 @@
-// Priorités : les problèmes encore ouverts, classés par score de priorité (sur 25).
+// Priorités : les lieux avec un problème encore ouvert, classés par score de priorité (sur 25).
+// Un lieu réunit les signalements du même problème à moins de 25 m, « moi aussi » compris.
 // Le score est calculé par le serveur (voir server/src/routes/urbaniste.ts).
 // La page montre le score, sa classe et le détail des 5 facteurs.
 
 import { Fragment, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 
+import { FilterBar } from '../components/FilterBar'
+import { useFilters } from '../components/FiltersContext'
 import { PageHeader } from '../components/PageHeader'
 import { ApiError, getPriorities, type Priority, type PriorityLevel } from '../services/api'
 
@@ -31,21 +34,27 @@ export function PrioritesPage() {
   const [priorities, setPriorities] = useState<Priority[] | null>(null)
   const [errorMessage, setErrorMessage] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
+  const { filters } = useFilters()
 
+  // Recalcule les priorités à chaque changement de filtre
   useEffect(() => {
-    getPriorities()
+    setErrorMessage('')
+    setPriorities(null)
+    getPriorities(filters)
       .then((response) => setPriorities(response.priorities))
       .catch((error) =>
         setErrorMessage(error instanceof ApiError ? error.message : 'Erreur inattendue.'),
       )
-  }, [])
+  }, [filters])
 
   return (
     <>
       <PageHeader
         title="Lieux à traiter en priorité"
         subtitle="Score = fréquence + intensité + persistance + vulnérabilité + proximité d’un lieu sensible"
-      />
+      >
+        <FilterBar hideStatus />
+      </PageHeader>
 
       {/* Rappel des classes de priorité */}
       <div className="level-legend">
@@ -62,7 +71,7 @@ export function PrioritesPage() {
         ) : !priorities ? (
           <div className="table-message">Calcul des priorités…</div>
         ) : priorities.length === 0 ? (
-          <div className="table-message">Aucun problème ouvert pour le moment.</div>
+          <div className="table-message">Aucun problème ouvert avec ces filtres.</div>
         ) : (
           <table>
             <thead>
@@ -138,7 +147,10 @@ export function PrioritesPage() {
                           <ul className="score-details">
                             <li>
                               <b>Fréquence {priority.factors.frequency}</b> : {priority.peopleCount}{' '}
-                              {priority.peopleCount > 1 ? 'personnes ont signalé' : 'personne a signalé'} ce problème.
+                              {priority.peopleCount > 1 ? 'personnes ont signalé' : 'personne a signalé'} ce problème
+                              {priority.problemCount > 1
+                                ? ` à cet endroit (${priority.problemCount} signalements proches et leurs « moi aussi »).`
+                                : '.'}
                             </li>
                             <li>
                               <b>Intensité {formatNumber(priority.factors.intensity)}</b> : stress moyen de{' '}
@@ -151,7 +163,8 @@ export function PrioritesPage() {
                             </li>
                             <li>
                               <b>Vulnérabilité {priority.factors.vulnerability}</b> : lieu de type{' '}
-                              {priority.zoneName ?? 'inconnu'}.
+                              {priority.zoneName ?? 'inconnu'}
+                              {priority.problemCount > 1 ? ' (la zone la plus vulnérable du lieu).' : '.'}
                             </li>
                             <li>
                               <b>Proximité {priority.factors.proximity}</b> :{' '}

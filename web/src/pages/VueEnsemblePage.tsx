@@ -7,6 +7,8 @@ import { AverageStressChart } from '../components/charts/AverageStressChart'
 import { ChartCard } from '../components/charts/ChartCard'
 import { StressLevelsChart } from '../components/charts/StressLevelsChart'
 import { WeeklyChart } from '../components/charts/WeeklyChart'
+import { FilterBar } from '../components/FilterBar'
+import { useFilters } from '../components/FiltersContext'
 import { KpiCard } from '../components/KpiCard'
 import { PageHeader } from '../components/PageHeader'
 import { ApiError, getCharts, getSummary, type ChartsData, type Summary } from '../services/api'
@@ -18,9 +20,12 @@ export function VueEnsemblePage() {
   const [summary, setSummary] = useState<Summary | null>(null)
   const [charts, setCharts] = useState<ChartsData | null>(null)
   const [errorMessage, setErrorMessage] = useState('')
+  const { filters } = useFilters()
 
+  // Recharge les chiffres et les graphes à chaque changement de filtre
   useEffect(() => {
-    Promise.all([getSummary(), getCharts()])
+    setErrorMessage('')
+    Promise.all([getSummary(filters), getCharts(filters)])
       .then(([summaryResponse, chartsResponse]) => {
         setSummary(summaryResponse)
         setCharts(chartsResponse)
@@ -28,7 +33,7 @@ export function VueEnsemblePage() {
       .catch((error) =>
         setErrorMessage(error instanceof ApiError ? error.message : 'Erreur inattendue.'),
       )
-  }, [])
+  }, [filters])
 
   const hasReports = (summary?.reportCount ?? 0) > 0
   // Hauteur des graphes horizontaux : environ 38 px par barre
@@ -40,7 +45,9 @@ export function VueEnsemblePage() {
 
   return (
     <>
-      <PageHeader title="Vue d’ensemble" subtitle="Ce que vivent les citoyens dans leur quartier" />
+      <PageHeader title="Vue d’ensemble" subtitle="Ce que vivent les citoyens dans leur quartier">
+        <FilterBar />
+      </PageHeader>
 
       {errorMessage && <p className="page-error">{errorMessage}</p>}
 

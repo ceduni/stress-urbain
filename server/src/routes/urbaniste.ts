@@ -2,8 +2,15 @@
 // Elles sont réservées aux comptes urbanistes connectés (voir requireUrbanist).
 // Elles ne renvoient aucune information personnelle sur les citoyens
 // (ni nom, ni courriel, ni description écrite).
+//
+// Trois façons de regrouper les signalements dans ce fichier :
+//   - un signalement : une ligne de la table reports
+//   - un groupe : un signalement d'origine et tous les « moi aussi » qui l'ont rejoint
+//   - un lieu : les groupes du même type de problème situés à moins de 25 m les uns des autres
+//
+// Toutes les routes acceptent les mêmes filtres (voir readFilters plus bas).
 
-import { Router } from 'express'
+import { Router, type Request } from 'express'
 import { z } from 'zod'
 
 import { pool } from '../database/pool.js'
@@ -13,23 +20,181 @@ export const urbanisteRouter = Router()
 
 urbanisteRouter.use(requireUrbanist)
 
-// Un groupe = un signalement d'origine et tous les « moi aussi » qui l'ont rejoint.
-// Les « moi aussi » pointent toujours vers le signalement d'origine (joined_report_id).
-type GroupRow = {
-  id: string
-  created_at: Date
-  category_name: string
-  zone_name: string | null
-  place: string | null
-  status: 'new' | 'in_progress' | 'resolved' | 'rejected'
-  latitude: number
-  longitude: number
-  report_count: string
-  people_count: string
-  average_stress: string
-  last_reported_at: Date
-  members: { id: string; createdAt: string; stressLevel: number; isJoined: boolean }[]
+/* -------------------------------------------------------------------------- */
+/*  Filtres                                                                    */
+/* -------------------------------------------------------------------------- */
+
+// Périodes proposées sur le site, et l'intervalle PostgreSQL correspondant
+const periods = {
+  '7j': '7 days',
+  '30j': '30 days',
+  '3m': '3 months',
+  '12m': '12 months',
+} as const
+
+// Statuts proposés sur le site. « ouvert » regroupe nouveau et en cours.
+const statusFilters = {
+  ouvert: ['new', 'in_progress'],
+  new: ['new'],
+  in_progress: ['in_progress'],
+  resolved: ['resolved'],
+  rejected: ['rejected'],
+} as const
+
+const filtersSchema = z.object({
+  periode: z.enum(['7j', '30j', '3m', '12m', 'tout']).optional().default('tout'),
+  categorie: z.string().trim().max(80).optional().default(''),
+  zone: z.string().trim().max(50).optional().default(''),
+  statut: z.enum(['tous', 'ouvert', 'new', 'in_progress', 'resolved', 'rejected']).optional().default('tous'),
+})
+
+// Lit les filtres dans l'adresse (?periode=30j&categorie=...), et les transforme
+// dans l'ordre des paramètres $1 à $4 utilisés par filteredReports
+function readFilters(request: Request, forcedStatuses?: readonly string[]) {
+  const filters = filtersSchema.parse(request.query)
+
+  return [
+    filters.periode === 'tout' ? null : periods[filters.periode],
+    filters.categorie || null,
+    filters.zone || null,
+    forcedStatuses ?? (filters.statut === 'tous' ? null : statusFilters[filters.statut]),
+  ]
 }
+
+// Signalements qui passent les filtres. Chaque ligne garde root_id, l'identifiant
+// de son signalement d'origine (lui-même s'il n'est pas un « moi aussi »).
+//   $1 période     : signalements faits pendant cette période
+//   $2 catégorie   : type de problème
+//   $3 zone        : type de lieu du signalement d'origine
+//   $4 statuts     : statut du signalement d'origine
+const filteredReports = `
+  filtered AS (
+    SELECT
+      report.id,
+      report.user_id,
+      report.category_code,
+      report.stress_level,
+      report.created_at,
+      report.joined_report_id,
+      root.id AS root_id,
+      root_context.zone_code AS root_zone_code
+    FROM reports AS report
+    JOIN reports AS root
+      ON root.id = COALESCE(report.joined_report_id, report.id)
+    LEFT JOIN report_zone_contexts AS root_context
+      ON root_context.report_id = root.id
+     AND root_context.is_primary = TRUE
+    WHERE ($1::INTERVAL IS NULL OR report.created_at >= NOW() - $1::INTERVAL)
+      AND ($2::TEXT IS NULL OR report.category_code = $2)
+      AND ($3::TEXT IS NULL OR root_context.zone_code = $3)
+      AND ($4::TEXT[] IS NULL OR root.status = ANY($4::TEXT[]))
+  )
+`
+
+// Un groupe par signalement d'origine, avec ses calculs simples :
+//   - report_count : nombre de signalements (origine + « moi aussi »)
+//   - people_count : nombre de personnes différentes
+//   - average_stress : moyenne des niveaux de stress
+//   - first_reported_at et last_reported_at : premier et dernier signalement
+//   - members : chaque signalement, avec son propre niveau de stress
+const groupedReports = `
+  groups AS (
+    SELECT
+      root_id AS id,
+      MAX(root_zone_code) AS zone_code,
+      COUNT(*) AS report_count,
+      COUNT(DISTINCT user_id) AS people_count,
+      AVG(stress_level) AS average_stress,
+      MIN(created_at) AS first_reported_at,
+      MAX(created_at) AS last_reported_at,
+      json_agg(
+        json_build_object(
+          'id', filtered.id,
+          'createdAt', filtered.created_at,
+          'stressLevel', filtered.stress_level,
+          'isJoined', filtered.joined_report_id IS NOT NULL
+        )
+        ORDER BY filtered.created_at
+      ) AS members
+    FROM filtered
+    GROUP BY root_id
+  )
+`
+
+// Vulnérabilité d'un type de lieu, de 1 à 5 (utilisée par le score de priorité) :
+// école ou garderie = 5, résidence pour aînés ou hôpital = 4, station de transport = 3,
+// piste cyclable = 2, parc, rue résidentielle ou zone inconnue = 1
+const vulnerabilityCase = (zoneColumn: string) => `
+  CASE ${zoneColumn}
+    WHEN 'school' THEN 5
+    WHEN 'daycare' THEN 5
+    WHEN 'senior_residence' THEN 4
+    WHEN 'health_facility' THEN 4
+    WHEN 'transit_station' THEN 3
+    WHEN 'bike_path' THEN 2
+    ELSE 1
+  END
+`
+
+// Lieux : les groupes du même type de problème à moins de 25 m les uns des autres.
+// ST_ClusterDBSCAN fait les regroupements, en mètres grâce à la projection MTM zone 8
+// (SRID 32188), et séparément pour chaque type de problème (PARTITION BY).
+// Le groupe de référence (pour le nom et la zone du lieu) est celui dont la zone est la plus
+// vulnérable, puis le plus ancien. Le point affiché est le centre des groupes.
+const placeClusters = `
+  located AS (
+    SELECT
+      groups.id,
+      ${vulnerabilityCase('groups.zone_code')} AS vulnerability,
+      report.created_at AS root_created_at,
+      report.location,
+      report.category_code
+        || ':'
+        || ST_ClusterDBSCAN(ST_Transform(report.location::geometry, 32188), eps := 25, minpoints := 1)
+             OVER (PARTITION BY report.category_code) AS cluster_key
+    FROM groups
+    JOIN reports AS report
+      ON report.id = groups.id
+  ),
+  clusters AS (
+    SELECT
+      cluster_key,
+      (ARRAY_AGG(id ORDER BY vulnerability DESC, root_created_at))[1] AS id,
+      ARRAY_AGG(id) AS root_ids,
+      MAX(vulnerability) AS vulnerability,
+      COUNT(*) AS problem_count,
+      ST_Y(ST_Centroid(ST_Collect(location::geometry))) AS latitude,
+      ST_X(ST_Centroid(ST_Collect(location::geometry))) AS longitude
+    FROM located
+    GROUP BY cluster_key
+  ),
+  cluster_stats AS (
+    SELECT
+      clusters.cluster_key,
+      COUNT(*) AS report_count,
+      COUNT(DISTINCT filtered.user_id) AS people_count,
+      AVG(filtered.stress_level) AS average_stress,
+      MIN(filtered.created_at) AS first_reported_at,
+      MAX(filtered.created_at) AS last_reported_at,
+      json_agg(
+        json_build_object(
+          'id', filtered.id,
+          'createdAt', filtered.created_at,
+          'stressLevel', filtered.stress_level,
+          'isJoined', filtered.joined_report_id IS NOT NULL
+        )
+        ORDER BY filtered.created_at
+      ) AS members
+    FROM clusters
+    JOIN filtered
+      ON filtered.root_id = ANY(clusters.root_ids)
+    GROUP BY clusters.cluster_key
+  )
+`
+
+/* -------------------------------------------------------------------------- */
+/*  Mise en forme                                                              */
+/* -------------------------------------------------------------------------- */
 
 // Numéro affiché, par exemple SIG-2026-0042 (même format que dans l'app)
 function formatReference(id: string, createdAt: Date) {
@@ -64,28 +229,8 @@ const placeSelect = `
   ) AS place
 `
 
-// Requête commune : un groupe par signalement d'origine, avec ses calculs simples
-//   - report_count : nombre de signalements dans le groupe (origine + « moi aussi »)
-//   - people_count : nombre de personnes différentes
-//   - average_stress : moyenne des niveaux de stress de tout le groupe
-//   - last_reported_at : date du signalement le plus récent du groupe
-//   - members : chaque signalement du groupe, avec son propre niveau de stress
-const groupSelect = `
-  SELECT
-    report.id,
-    report.created_at,
-    category.name AS category_name,
-    zone.name AS zone_name,
-    ${placeSelect},
-    report.status,
-    ST_Y(report.location::geometry) AS latitude,
-    ST_X(report.location::geometry) AS longitude,
-    grouped.report_count,
-    grouped.people_count,
-    grouped.average_stress,
-    grouped.last_reported_at,
-    grouped.members
-  FROM reports AS report
+// Détails d'un signalement d'origine (alias report) : catégorie, zone et lieu
+const reportDetailsJoins = `
   JOIN problem_categories AS category
     ON category.code = report.category_code
   LEFT JOIN report_zone_contexts AS context
@@ -93,34 +238,37 @@ const groupSelect = `
    AND context.is_primary = TRUE
   LEFT JOIN zone_types AS zone
     ON zone.code = context.zone_code
-  CROSS JOIN LATERAL (
-    SELECT
-      COUNT(*) AS report_count,
-      COUNT(DISTINCT member.user_id) AS people_count,
-      AVG(member.stress_level) AS average_stress,
-      MAX(member.created_at) AS last_reported_at,
-      json_agg(
-        json_build_object(
-          'id', member.id,
-          'createdAt', member.created_at,
-          'stressLevel', member.stress_level,
-          'isJoined', member.joined_report_id IS NOT NULL
-        )
-        ORDER BY member.created_at
-      ) AS members
-    FROM reports AS member
-    WHERE member.id = report.id
-       OR member.joined_report_id = report.id
-  ) AS grouped
-  WHERE report.joined_report_id IS NULL
 `
 
-// Met un groupe au format envoyé au site
+type GroupRow = {
+  id: string
+  created_at: Date
+  category_name: string
+  zone_code: string | null
+  zone_name: string | null
+  place: string | null
+  status: 'new' | 'in_progress' | 'resolved' | 'rejected'
+  latitude: number
+  longitude: number
+  problem_count?: string
+  report_count: string
+  people_count: string
+  average_stress: string
+  first_reported_at: Date
+  last_reported_at: Date
+  members: { id: string; createdAt: string; stressLevel: number; isJoined: boolean }[]
+}
+
+// Arrondi à une décimale
+const roundOne = (value: number) => Math.round(value * 10) / 10
+
+// Met un groupe ou un lieu au format envoyé au site
 function formatGroup(group: GroupRow) {
   return {
     id: group.id,
     reference: formatReference(group.id, group.created_at),
     createdAt: group.created_at,
+    firstReportedAt: group.first_reported_at,
     lastReportedAt: group.last_reported_at,
     categoryName: group.category_name,
     zoneName: group.zone_name,
@@ -128,10 +276,11 @@ function formatGroup(group: GroupRow) {
     status: group.status,
     latitude: Number(group.latitude),
     longitude: Number(group.longitude),
+    // Nombre de problèmes différents regroupés au même endroit (1 pour un simple groupe)
+    problemCount: Number(group.problem_count ?? 1),
     reportCount: Number(group.report_count),
     peopleCount: Number(group.people_count),
-    // Arrondi à une décimale
-    averageStress: Math.round(Number(group.average_stress) * 10) / 10,
+    averageStress: roundOne(Number(group.average_stress)),
     members: group.members.map((member) => ({
       id: String(member.id),
       reference: formatReference(String(member.id), new Date(member.createdAt)),
@@ -142,80 +291,164 @@ function formatGroup(group: GroupRow) {
   }
 }
 
-const listQuerySchema = z.object({
+// Requête des lieux (groupes proches réunis), avec leurs détails
+const placesQuery = `
+  WITH ${filteredReports}, ${groupedReports}, ${placeClusters}
+  SELECT
+    report.id,
+    report.created_at,
+    report.status,
+    category.name AS category_name,
+    context.zone_code,
+    zone.name AS zone_name,
+    ${placeSelect},
+    clusters.latitude,
+    clusters.longitude,
+    clusters.problem_count,
+    clusters.vulnerability,
+    cluster_stats.report_count,
+    cluster_stats.people_count,
+    cluster_stats.average_stress,
+    cluster_stats.first_reported_at,
+    cluster_stats.last_reported_at,
+    cluster_stats.members
+  FROM clusters
+  JOIN cluster_stats
+    ON cluster_stats.cluster_key = clusters.cluster_key
+  JOIN reports AS report
+    ON report.id = clusters.id
+  ${reportDetailsJoins}
+`
+
+// Réponse 400 si un filtre ou un paramètre est invalide, sinon on passe l'erreur plus loin
+function handleError(error: unknown, response: import('express').Response, next: import('express').NextFunction) {
+  if (error instanceof z.ZodError) {
+    response.status(400).json({ message: 'Filtres ou paramètres invalides.' })
+    return
+  }
+  next(error)
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Routes                                                                     */
+/* -------------------------------------------------------------------------- */
+
+// GET /api/urbaniste/options
+// Listes des types de problème et des types de lieu, pour remplir les filtres du site
+urbanisteRouter.get('/options', async (_request, response, next) => {
+  try {
+    const [categories, zones] = await Promise.all([
+      pool.query<{ code: string; name: string }>(
+        'SELECT code, name FROM problem_categories WHERE active = TRUE ORDER BY name',
+      ),
+      pool.query<{ code: string; name: string }>('SELECT code, name FROM zone_types ORDER BY display_order'),
+    ])
+
+    return response.json({ categories: categories.rows, zones: zones.rows })
+  } catch (error) {
+    next(error)
+  }
+})
+
+const pageSchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
 })
 
-// GET /api/urbaniste/signalements?page=1&limit=20
+// GET /api/urbaniste/signalements?page=1&limit=20 (+ filtres)
 // Les groupes de signalements (origine + « moi aussi »), page par page,
 // du plus récemment signalé au plus ancien.
 urbanisteRouter.get('/signalements', async (request, response, next) => {
   try {
-    const { page, limit } = listQuerySchema.parse(request.query)
+    const filters = readFilters(request)
+    const { page, limit } = pageSchema.parse(request.query)
     const offset = (page - 1) * limit
 
-    const [groups, total] = await Promise.all([
+    const [groups, totals] = await Promise.all([
       pool.query<GroupRow>(
         `
-          ${groupSelect}
-          ORDER BY grouped.last_reported_at DESC
-          LIMIT $1 OFFSET $2
+          WITH ${filteredReports}, ${groupedReports}
+          SELECT
+            report.id,
+            report.created_at,
+            report.status,
+            category.name AS category_name,
+            context.zone_code,
+            zone.name AS zone_name,
+            ${placeSelect},
+            ST_Y(report.location::geometry) AS latitude,
+            ST_X(report.location::geometry) AS longitude,
+            groups.report_count,
+            groups.people_count,
+            groups.average_stress,
+            groups.first_reported_at,
+            groups.last_reported_at,
+            groups.members
+          FROM groups
+          JOIN reports AS report
+            ON report.id = groups.id
+          ${reportDetailsJoins}
+          ORDER BY groups.last_reported_at DESC
+          LIMIT $5 OFFSET $6
         `,
-        [limit, offset],
+        [...filters, limit, offset],
       ),
       pool.query<{ group_count: string; report_count: string }>(
         `
+          WITH ${filteredReports}
           SELECT
-            COUNT(*) FILTER (WHERE joined_report_id IS NULL) AS group_count,
+            COUNT(DISTINCT root_id) AS group_count,
             COUNT(*) AS report_count
-          FROM reports
+          FROM filtered
         `,
+        filters,
       ),
     ])
 
     return response.json({
-      total: Number(total.rows[0]?.group_count ?? 0),
-      reportTotal: Number(total.rows[0]?.report_count ?? 0),
+      total: Number(totals.rows[0]?.group_count ?? 0),
+      reportTotal: Number(totals.rows[0]?.report_count ?? 0),
       page,
       limit,
       groups: groups.rows.map(formatGroup),
     })
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return response.status(400).json({ message: 'Paramètres de page invalides.' })
-    }
-    next(error)
+    handleError(error, response, next)
   }
 })
 
-// GET /api/urbaniste/carte
-// Tous les groupes avec leur position (celle du signalement d'origine), pour la carte.
-// On limite à 2000 groupes pour garder la carte rapide.
-urbanisteRouter.get('/carte', async (_request, response, next) => {
+// GET /api/urbaniste/carte (+ filtres)
+// Les lieux pour la carte : les groupes proches du même problème sont réunis en un seul point.
+// On limite à 2000 points pour garder la carte rapide.
+urbanisteRouter.get('/carte', async (request, response, next) => {
   try {
+    const filters = readFilters(request)
+
     const result = await pool.query<GroupRow>(
       `
-        ${groupSelect}
-        ORDER BY grouped.last_reported_at DESC
+        ${placesQuery}
+        ORDER BY cluster_stats.last_reported_at DESC
         LIMIT 2000
       `,
+      filters,
     )
 
     return response.json({ groups: result.rows.map(formatGroup) })
   } catch (error) {
-    next(error)
+    handleError(error, response, next)
   }
 })
 
-// GET /api/urbaniste/resume
-// Les 4 chiffres clés de la Vue d'ensemble, calculés sur tous les signalements :
+// GET /api/urbaniste/resume (+ filtres)
+// Les 4 chiffres clés de la Vue d'ensemble :
 //   - le nombre de signalements
 //   - le nombre de citoyens différents qui ont signalé
 //   - le stress moyen (moyenne des niveaux de 1 à 5)
 //   - la part des signalements aux niveaux 4 et 5 (très ou extrêmement stressés)
-urbanisteRouter.get('/resume', async (_request, response, next) => {
+urbanisteRouter.get('/resume', async (request, response, next) => {
   try {
+    const filters = readFilters(request)
+
     const result = await pool.query<{
       report_count: string
       citizen_count: string
@@ -223,13 +456,15 @@ urbanisteRouter.get('/resume', async (_request, response, next) => {
       high_stress_count: string
     }>(
       `
+        WITH ${filteredReports}
         SELECT
           COUNT(*) AS report_count,
           COUNT(DISTINCT user_id) AS citizen_count,
           AVG(stress_level) AS average_stress,
           COUNT(*) FILTER (WHERE stress_level >= 4) AS high_stress_count
-        FROM reports
+        FROM filtered
       `,
+      filters,
     )
 
     const row = result.rows[0]
@@ -239,94 +474,99 @@ urbanisteRouter.get('/resume', async (_request, response, next) => {
     return response.json({
       reportCount,
       citizenCount: Number(row?.citizen_count ?? 0),
-      // Arrondi à une décimale, ou null s'il n'y a encore aucun signalement
-      averageStress: row?.average_stress === null || row?.average_stress === undefined
-        ? null
-        : Math.round(Number(row.average_stress) * 10) / 10,
+      // null s'il n'y a encore aucun signalement
+      averageStress:
+        row?.average_stress === null || row?.average_stress === undefined
+          ? null
+          : roundOne(Number(row.average_stress)),
       // Pourcentage arrondi à l'unité
       highStressPercent: reportCount === 0 ? null : Math.round((highStressCount / reportCount) * 100),
     })
   } catch (error) {
-    next(error)
+    handleError(error, response, next)
   }
 })
 
-// GET /api/urbaniste/graphes
+// GET /api/urbaniste/graphes (+ filtres)
 // Les données des graphes de la Vue d'ensemble, toutes calculées en SQL :
 //   - weekly : nombre de signalements par semaine, sur les 12 dernières semaines
 //   - stressLevels : nombre de signalements pour chaque niveau de stress, de 1 à 5
 //   - byCategory : nombre de signalements et stress moyen par type de problème
-//   - byZone : nombre de signalements et stress moyen par type de lieu (zone principale)
-urbanisteRouter.get('/graphes', async (_request, response, next) => {
+//   - byZone : nombre de signalements et stress moyen par type de lieu
+urbanisteRouter.get('/graphes', async (request, response, next) => {
   try {
+    const filters = readFilters(request)
+
     const [weekly, stressLevels, byCategory, byZone] = await Promise.all([
       // Les 12 semaines sont générées même s'il n'y a aucun signalement,
       // pour que le graphe montre aussi les semaines à zéro
       pool.query<{ week_start: Date; report_count: string }>(
         `
+          WITH ${filteredReports}
           SELECT
             week.week_start,
-            COUNT(report.id) AS report_count
+            COUNT(filtered.id) AS report_count
           FROM generate_series(
             date_trunc('week', NOW()) - INTERVAL '11 weeks',
             date_trunc('week', NOW()),
             INTERVAL '1 week'
           ) AS week(week_start)
-          LEFT JOIN reports AS report
-            ON report.created_at >= week.week_start
-           AND report.created_at < week.week_start + INTERVAL '1 week'
+          LEFT JOIN filtered
+            ON filtered.created_at >= week.week_start
+           AND filtered.created_at < week.week_start + INTERVAL '1 week'
           GROUP BY week.week_start
           ORDER BY week.week_start
         `,
+        filters,
       ),
 
       pool.query<{ level: number; report_count: string }>(
         `
+          WITH ${filteredReports}
           SELECT
             level,
-            COUNT(report.id) AS report_count
+            COUNT(filtered.id) AS report_count
           FROM generate_series(1, 5) AS level
-          LEFT JOIN reports AS report
-            ON report.stress_level = level
+          LEFT JOIN filtered
+            ON filtered.stress_level = level
           GROUP BY level
           ORDER BY level
         `,
+        filters,
       ),
 
       pool.query<{ name: string; report_count: string; average_stress: string }>(
         `
+          WITH ${filteredReports}
           SELECT
             category.name,
             COUNT(*) AS report_count,
-            AVG(report.stress_level) AS average_stress
-          FROM reports AS report
+            AVG(filtered.stress_level) AS average_stress
+          FROM filtered
           JOIN problem_categories AS category
-            ON category.code = report.category_code
+            ON category.code = filtered.category_code
           GROUP BY category.name
           ORDER BY average_stress DESC, report_count DESC
         `,
+        filters,
       ),
 
       pool.query<{ name: string; report_count: string; average_stress: string }>(
         `
+          WITH ${filteredReports}
           SELECT
             zone.name,
             COUNT(*) AS report_count,
-            AVG(report.stress_level) AS average_stress
-          FROM reports AS report
-          JOIN report_zone_contexts AS context
-            ON context.report_id = report.id
-           AND context.is_primary = TRUE
+            AVG(filtered.stress_level) AS average_stress
+          FROM filtered
           JOIN zone_types AS zone
-            ON zone.code = context.zone_code
+            ON zone.code = filtered.root_zone_code
           GROUP BY zone.name
           ORDER BY average_stress DESC, report_count DESC
         `,
+        filters,
       ),
     ])
-
-    // Moyenne arrondie à une décimale
-    const round = (value: string) => Math.round(Number(value) * 10) / 10
 
     return response.json({
       weekly: weekly.rows.map((row) => ({
@@ -340,16 +580,16 @@ urbanisteRouter.get('/graphes', async (_request, response, next) => {
       byCategory: byCategory.rows.map((row) => ({
         name: row.name,
         reportCount: Number(row.report_count),
-        averageStress: round(row.average_stress),
+        averageStress: roundOne(Number(row.average_stress)),
       })),
       byZone: byZone.rows.map((row) => ({
         name: row.name,
         reportCount: Number(row.report_count),
-        averageStress: round(row.average_stress),
+        averageStress: roundOne(Number(row.average_stress)),
       })),
     })
   } catch (error) {
-    next(error)
+    handleError(error, response, next)
   }
 })
 
@@ -359,13 +599,13 @@ urbanisteRouter.get('/graphes', async (_request, response, next) => {
 //
 // Score = fréquence + intensité + persistance + vulnérabilité + proximité,
 // chaque facteur noté de 1 à 5, donc un total sur 25.
-// Il est calculé pour chaque problème encore ouvert (nouveau ou en cours),
-// c'est-à-dire un signalement d'origine et tous ses « moi aussi ».
+// Il est calculé pour chaque lieu où un problème est encore ouvert (nouveau ou en cours) :
+// les signalements du même type de problème à moins de 25 m, « moi aussi » compris.
 //
 //   Fréquence     nombre de personnes différentes
 //                 1 = 1, 2 = 2, 3 à 4 = 3, 5 à 9 = 4, 10 et plus = 5
-//   Intensité     stress moyen du groupe (de 1 à 5, avec une décimale)
-//   Persistance   temps entre le premier et le dernier signalement du groupe
+//   Intensité     stress moyen (de 1 à 5, avec une décimale)
+//   Persistance   temps entre le premier et le dernier signalement
 //                 moins d'une semaine = 1, moins d'un mois = 2, moins de 3 mois = 3,
 //                 moins de 6 mois = 4, 6 mois et plus = 5
 //   Vulnérabilité type de lieu (zone principale)
@@ -378,150 +618,86 @@ urbanisteRouter.get('/graphes', async (_request, response, next) => {
 //
 // Classes : 20 et plus = critique, 15 et plus = sérieux, 10 et plus = modéré, sinon faible.
 
-type PriorityRow = {
-  id: string
-  created_at: Date
-  category_name: string
-  zone_name: string | null
-  place: string | null
-  status: 'new' | 'in_progress'
-  people_count: string
-  report_count: string
-  average_stress: string
-  first_reported_at: Date
-  last_reported_at: Date
-  sensitive_distance_m: string | null
-  frequency: number
-  persistence: number
-  vulnerability: number
-  proximity: number
+function frequencyScore(peopleCount: number) {
+  if (peopleCount >= 10) return 5
+  if (peopleCount >= 5) return 4
+  if (peopleCount >= 3) return 3
+  if (peopleCount === 2) return 2
+  return 1
+}
+
+function persistenceScore(firstReportedAt: Date, lastReportedAt: Date) {
+  const days = (lastReportedAt.getTime() - firstReportedAt.getTime()) / (24 * 60 * 60 * 1000)
+  if (days >= 182) return 5
+  if (days >= 91) return 4
+  if (days >= 30) return 3
+  if (days >= 7) return 2
+  return 1
+}
+
+function proximityScore(distance: number | null) {
+  if (distance === null) return 1
+  if (distance < 50) return 5
+  if (distance < 100) return 4
+  if (distance < 200) return 3
+  if (distance < 500) return 2
+  return 1
 }
 
 const priorityQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional().default(50),
 })
 
-// GET /api/urbaniste/priorites
-// Les problèmes ouverts, du score le plus élevé au plus faible
+// GET /api/urbaniste/priorites (+ filtres, sauf le statut : seuls les problèmes ouverts comptent)
+// Les lieux avec un problème ouvert, du score le plus élevé au plus faible
 urbanisteRouter.get('/priorites', async (request, response, next) => {
   try {
+    const filters = readFilters(request, statusFilters.ouvert)
     const { limit } = priorityQuerySchema.parse(request.query)
 
-    const result = await pool.query<PriorityRow>(
+    const result = await pool.query<GroupRow & { vulnerability: number; sensitive_distance_m: string | null }>(
       `
-        WITH groups AS (
-          SELECT
-            report.id,
-            report.created_at,
-            report.status,
-            report.location,
-            category.name AS category_name,
-            zone.name AS zone_name,
-            context.zone_code,
-            ${placeSelect},
-            grouped.people_count,
-            grouped.report_count,
-            grouped.average_stress,
-            grouped.first_reported_at,
-            grouped.last_reported_at,
-            (
-              -- Distance au lieu sensible le plus proche, cherché dans un rayon d'environ 500 m
-              SELECT MIN(ST_Distance(feature.geom::geography, report.location))
-              FROM osm_zone_features AS feature
-              WHERE ST_DWithin(feature.geom, report.location::geometry, 0.007)
-                AND (
-                  feature.amenity IN ('school', 'kindergarten', 'childcare', 'hospital', 'clinic', 'nursing_home')
-                  OR feature.healthcare IS NOT NULL
-                  OR feature.social_facility_for = 'senior'
-                )
-            ) AS sensitive_distance_m
-          FROM reports AS report
-          JOIN problem_categories AS category
-            ON category.code = report.category_code
-          LEFT JOIN report_zone_contexts AS context
-            ON context.report_id = report.id
-           AND context.is_primary = TRUE
-          LEFT JOIN zone_types AS zone
-            ON zone.code = context.zone_code
-          CROSS JOIN LATERAL (
-            SELECT
-              COUNT(DISTINCT member.user_id) AS people_count,
-              COUNT(*) AS report_count,
-              AVG(member.stress_level) AS average_stress,
-              MIN(member.created_at) AS first_reported_at,
-              MAX(member.created_at) AS last_reported_at
-            FROM reports AS member
-            WHERE member.id = report.id
-               OR member.joined_report_id = report.id
-          ) AS grouped
-          WHERE report.joined_report_id IS NULL
-            AND report.status IN ('new', 'in_progress')
-        )
         SELECT
-          groups.*,
-
-          CASE
-            WHEN people_count >= 10 THEN 5
-            WHEN people_count >= 5 THEN 4
-            WHEN people_count >= 3 THEN 3
-            WHEN people_count = 2 THEN 2
-            ELSE 1
-          END AS frequency,
-
-          CASE
-            WHEN last_reported_at - first_reported_at >= INTERVAL '6 months' THEN 5
-            WHEN last_reported_at - first_reported_at >= INTERVAL '3 months' THEN 4
-            WHEN last_reported_at - first_reported_at >= INTERVAL '1 month' THEN 3
-            WHEN last_reported_at - first_reported_at >= INTERVAL '1 week' THEN 2
-            ELSE 1
-          END AS persistence,
-
-          CASE zone_code
-            WHEN 'school' THEN 5
-            WHEN 'daycare' THEN 5
-            WHEN 'senior_residence' THEN 4
-            WHEN 'health_facility' THEN 4
-            WHEN 'transit_station' THEN 3
-            WHEN 'bike_path' THEN 2
-            ELSE 1
-          END AS vulnerability,
-
-          CASE
-            WHEN sensitive_distance_m IS NULL THEN 1
-            WHEN sensitive_distance_m < 50 THEN 5
-            WHEN sensitive_distance_m < 100 THEN 4
-            WHEN sensitive_distance_m < 200 THEN 3
-            WHEN sensitive_distance_m < 500 THEN 2
-            ELSE 1
-          END AS proximity
-        FROM groups
+          places.*,
+          (
+            -- Distance au lieu sensible le plus proche, cherché dans un rayon d'environ 500 m
+            SELECT MIN(ST_Distance(feature.geom::geography, point.location))
+            FROM osm_zone_features AS feature
+            WHERE ST_DWithin(feature.geom, point.location::geometry, 0.007)
+              AND (
+                feature.amenity IN ('school', 'kindergarten', 'childcare', 'hospital', 'clinic', 'nursing_home')
+                OR feature.healthcare IS NOT NULL
+                OR feature.social_facility_for = 'senior'
+              )
+          ) AS sensitive_distance_m
+        FROM (${placesQuery}) AS places
+        CROSS JOIN LATERAL (
+          SELECT ST_SetSRID(ST_MakePoint(places.longitude, places.latitude), 4326)::geography AS location
+        ) AS point
       `,
+      filters,
     )
 
     const priorities = result.rows
       .map((row) => {
-        const intensity = Math.round(Number(row.average_stress) * 10) / 10
-        const score = Math.round((row.frequency + intensity + row.persistence + row.vulnerability + row.proximity) * 10) / 10
+        const place = formatGroup(row)
+        const distance = row.sensitive_distance_m === null ? null : Math.round(Number(row.sensitive_distance_m))
+        const factors = {
+          frequency: frequencyScore(place.peopleCount),
+          intensity: place.averageStress,
+          persistence: persistenceScore(new Date(row.first_reported_at), new Date(row.last_reported_at)),
+          // Calculée en SQL (vulnerabilityCase) : la zone la plus vulnérable du lieu
+          vulnerability: Number(row.vulnerability),
+          proximity: proximityScore(distance),
+        }
+        const score = roundOne(
+          factors.frequency + factors.intensity + factors.persistence + factors.vulnerability + factors.proximity,
+        )
 
         return {
-          id: row.id,
-          reference: formatReference(row.id, row.created_at),
-          categoryName: row.category_name,
-          zoneName: row.zone_name,
-          place: row.place,
-          status: row.status,
-          peopleCount: Number(row.people_count),
-          reportCount: Number(row.report_count),
-          firstReportedAt: row.first_reported_at,
-          lastReportedAt: row.last_reported_at,
-          sensitiveDistanceM: row.sensitive_distance_m === null ? null : Math.round(Number(row.sensitive_distance_m)),
-          factors: {
-            frequency: row.frequency,
-            intensity,
-            persistence: row.persistence,
-            vulnerability: row.vulnerability,
-            proximity: row.proximity,
-          },
+          ...place,
+          sensitiveDistanceM: distance,
+          factors,
           score,
           level: score >= 20 ? 'critical' : score >= 15 ? 'serious' : score >= 10 ? 'moderate' : 'low',
         }
@@ -537,9 +713,6 @@ urbanisteRouter.get('/priorites', async (request, response, next) => {
       priorities: priorities.slice(0, limit),
     })
   } catch (error) {
-    if (error instanceof z.ZodError) {
-      return response.status(400).json({ message: 'Paramètres invalides.' })
-    }
-    next(error)
+    handleError(error, response, next)
   }
 })

@@ -35,6 +35,34 @@ async function apiRequest<T>(path: string, options: { method?: string; body?: un
   return body as T
 }
 
+/* Filtres communs à toutes les pages */
+
+export type Filters = {
+  periode: 'tout' | '7j' | '30j' | '3m' | '12m'
+  categorie: string
+  zone: string
+  statut: 'tous' | 'ouvert' | 'new' | 'in_progress' | 'resolved' | 'rejected'
+}
+
+export const defaultFilters: Filters = { periode: 'tout', categorie: '', zone: '', statut: 'tous' }
+
+// Transforme les filtres en paramètres d'adresse, par exemple periode=30j&categorie=lighting
+function filtersQuery(filters: Filters) {
+  const params = new URLSearchParams()
+  if (filters.periode !== 'tout') params.set('periode', filters.periode)
+  if (filters.categorie) params.set('categorie', filters.categorie)
+  if (filters.zone) params.set('zone', filters.zone)
+  if (filters.statut !== 'tous') params.set('statut', filters.statut)
+  return params.toString()
+}
+
+export type FilterOption = { code: string; name: string }
+
+// Listes des types de problème et des types de lieu, pour les menus des filtres
+export function getFilterOptions() {
+  return apiRequest<{ categories: FilterOption[]; zones: FilterOption[] }>('/api/urbaniste/options')
+}
+
 // Vérifie que le serveur et la base de données répondent
 export function getServerHealth() {
   return apiRequest<{ status: string; message: string }>('/api/health')
@@ -56,6 +84,7 @@ export type ReportGroup = {
   id: string
   reference: string
   createdAt: string
+  firstReportedAt: string
   lastReportedAt: string
   categoryName: string
   zoneName: string | null
@@ -63,6 +92,8 @@ export type ReportGroup = {
   status: ReportStatus
   latitude: number
   longitude: number
+  // Nombre de problèmes différents réunis au même endroit (1 pour un simple groupe)
+  problemCount: number
   reportCount: number
   peopleCount: number
   averageStress: number
@@ -78,13 +109,15 @@ export type ReportListResponse = {
 }
 
 // Groupes de signalements, page par page, du plus récemment signalé au plus ancien
-export function getReports(page: number, limit: number) {
-  return apiRequest<ReportListResponse>(`/api/urbaniste/signalements?page=${page}&limit=${limit}`)
+export function getReports(page: number, limit: number, filters: Filters) {
+  return apiRequest<ReportListResponse>(
+    `/api/urbaniste/signalements?page=${page}&limit=${limit}&${filtersQuery(filters)}`,
+  )
 }
 
-// Groupes de signalements avec leur position, pour la carte
-export function getMapGroups() {
-  return apiRequest<{ groups: ReportGroup[] }>('/api/urbaniste/carte')
+// Lieux pour la carte : les groupes proches du même problème sont réunis en un seul point
+export function getMapGroups(filters: Filters) {
+  return apiRequest<{ groups: ReportGroup[] }>(`/api/urbaniste/carte?${filtersQuery(filters)}`)
 }
 
 /* Connexion des urbanistes */
@@ -118,8 +151,8 @@ export type Summary = {
   highStressPercent: number | null
 }
 
-export function getSummary() {
-  return apiRequest<Summary>('/api/urbaniste/resume')
+export function getSummary(filters: Filters) {
+  return apiRequest<Summary>(`/api/urbaniste/resume?${filtersQuery(filters)}`)
 }
 
 /* Données des graphes de la Vue d'ensemble */
@@ -137,25 +170,16 @@ export type ChartsData = {
   byZone: AverageByGroup[]
 }
 
-export function getCharts() {
-  return apiRequest<ChartsData>('/api/urbaniste/graphes')
+export function getCharts(filters: Filters) {
+  return apiRequest<ChartsData>(`/api/urbaniste/graphes?${filtersQuery(filters)}`)
 }
 
 /* Score de priorité */
 
 export type PriorityLevel = 'critical' | 'serious' | 'moderate' | 'low'
 
-export type Priority = {
-  id: string
-  reference: string
-  categoryName: string
-  zoneName: string | null
-  place: string | null
-  status: ReportStatus
-  peopleCount: number
-  reportCount: number
-  firstReportedAt: string
-  lastReportedAt: string
+// Un lieu avec un problème ouvert, son score sur 25 et le détail des 5 facteurs
+export type Priority = ReportGroup & {
   sensitiveDistanceM: number | null
   factors: {
     frequency: number
@@ -168,6 +192,6 @@ export type Priority = {
   level: PriorityLevel
 }
 
-export function getPriorities() {
-  return apiRequest<{ total: number; priorities: Priority[] }>('/api/urbaniste/priorites')
+export function getPriorities(filters: Filters) {
+  return apiRequest<{ total: number; priorities: Priority[] }>(`/api/urbaniste/priorites?${filtersQuery(filters)}`)
 }
